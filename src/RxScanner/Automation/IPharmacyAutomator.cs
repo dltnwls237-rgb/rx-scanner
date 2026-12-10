@@ -12,6 +12,12 @@ public interface IPharmacyAutomator
         AppSettings settings,
         bool dryRun = false,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// 스캔 직후(글자 읽기 전에) 약국 프로그램 창을 앞으로 띄우고 입력 칸 목록을 미리 준비한다.
+    /// 글자 읽기와 동시에 돌기 때문에 자동 입력이 시작될 때 기다리는 시간이 줄어든다.
+    /// </summary>
+    Task PrepareAsync(AppSettings settings, CancellationToken ct = default) => Task.CompletedTask;
 }
 
 public sealed class AutomationResult

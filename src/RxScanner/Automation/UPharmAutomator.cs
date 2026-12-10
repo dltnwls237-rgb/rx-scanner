@@ -49,6 +49,38 @@ public sealed class UPharmAutomator : IPharmacyAutomator
         catch { }
     }
 
+    /// <summary>
+    /// 스캔되자마자 유팜 창을 앞으로 띄우고, 입력 칸 목록을 미리 모아 캐시에 넣는다(글자 읽기와 동시에).
+    /// </summary>
+    public Task PrepareAsync(AppSettings settings, CancellationToken ct = default) => Task.Run(() =>
+    {
+        try
+        {
+            var window = Win32InputHelper.FindWindowByTitleKeywords("U pharm", "UPharm", "유팜", "Upharm2016");
+            if (window is null) return;
+            Win32InputHelper.FocusWindow(window);
+            if (ct.IsCancellationRequested) return;
+
+            var winHwnd = new IntPtr(window.Current.NativeWindowHandle);
+            lock (_cacheLock)
+            {
+                if (_cachedWindowHwnd == winHwnd && _cachedControls is not null && _cachedControls.Count > 0 && IsCacheStillLive(_cachedControls))
+                    return;
+            }
+            var controls = Win32InputHelper.CollectNativeControlsFast(window);
+            if (controls.Count == 0) return;
+            lock (_cacheLock)
+            {
+                _cachedWindowHwnd = winHwnd;
+                _cachedControls = controls;
+            }
+        }
+        catch
+        {
+            // 미리 준비는 실패해도 괜찮다: 자동 입력이 원래대로 다시 찾는다.
+        }
+    }, ct);
+
     public async Task<AutomationResult> InputPrescriptionAsync(
         PrescriptionData rx,
         AppSettings settings,

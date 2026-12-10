@@ -58,6 +58,22 @@ public sealed class ScanPipelineService
     {
         var sw = Stopwatch.StartNew();
         var settings = _settingsService.Get();
+        var stages = new List<string>();
+        long mark = 0;
+        void Stage(string name)
+        {
+            long now = sw.ElapsedMilliseconds;
+            stages.Add($"{name} {now - mark}ms");
+            mark = now;
+        }
+
+        // 0. 자동 입력을 할 거면 지금 바로 약국 프로그램 창을 띄우고 입력 칸을 미리 준비 (글자 읽기와 동시에)
+        bool willAutoInput = forceAutoInput ?? settings.AutoInputOnScan;
+        var targetAutomator = _automators.FirstOrDefault(a =>
+            a.ProgramId.Equals(settings.TargetProgram, StringComparison.OrdinalIgnoreCase));
+        Task prepareTask = willAutoInput && targetAutomator is not null
+            ? targetAutomator.PrepareAsync(settings, ct)
+            : Task.CompletedTask;
 
         string ext = string.IsNullOrWhiteSpace(extension) ? ".jpg" : extension;
         if (ImagePreprocessor.IsPdf(rawBytes)) ext = ".pdf";
@@ -69,6 +85,7 @@ public sealed class ScanPipelineService
         // Primary: kordoc PP-OCRv5 Korean (11,945-char Hangul model, KORDOC_OFFLINE=1) when available,
         // with Windows.Media.Ocr automatic fallback & completeness guard so accuracy only ever improves!
         var (preparedPng, blackInkOnlyPng) = await _preprocessor.PrepareForOcrDualAsync(rawBytes, ct, isCleanScan: isCleanScan);
+        Stage("사진정리");
         string ocrMode = (settings.OcrEngineMode ?? "auto").Trim().ToLowerInvariant();
         bool useKordoc = ocrMode != "windows" && _kordocOcr.IsAvailable;
 
@@ -76,6 +93,7 @@ public sealed class ScanPipelineService
         if (useKordoc)
         {
             kordocLayout = await _kordocOcr.RecognizeAsync(preparedPng, detLongSide: 1280, ct);
+            Stage(kordocLayout is null ? "kordoc(실패)" : "kordoc");
         }
 
         OcrLayoutResult primaryLayout;
@@ -86,9 +104,11 @@ public sealed class ScanPipelineService
         else
         {
             primaryLayout = await _ocr.RecognizeAsync(preparedPng, ct);
+            Stage("윈도OCR");
         }
 
         var rx = await _parser.ParseAndRefineAsync(primaryLayout, preparedPng, _preprocessor, _ocr, ct, blackInkOnlyPng);
+        Stage("처방해석");
 
         // If kordoc was used and key fields are still incomplete, cross-check with Windows.Media.Ocr and keep the richer parse
         if (kordocLayout is not null && ReferenceEquals(primaryLayout, kordocLayout) && NeedsCameraFallback(rx))
@@ -99,6 +119,7 @@ public sealed class ScanPipelineService
             {
                 rx = rxWin;
             }
+            Stage("윈도OCR대조");
         }
 
         // Fallback pass for camera photos (skipped on PDFs; on physical scans, tries gentle contrast if incomplete)
@@ -113,6 +134,7 @@ public sealed class ScanPipelineService
             {
                 rx = rx2;
             }
+            Stage("부드러운재시도");
         }
 
         // 1.5 Apply pharmacist's local custom drug mappings for uncoded / non-reimbursed drugs (비급여 등)
@@ -166,21 +188,21 @@ public sealed class ScanPipelineService
 
         // 3. Optional auto-input into U Pharm or PM+20 immediately while archiving runs in background!
         AutomationResult? autoResult = null;
-        bool shouldAutoInput = forceAutoInput ?? settings.AutoInputOnScan;
-        if (shouldAutoInput && rx.Drugs.Count > 0)
+        try { await prepareTask; } catch { }
+        Stage("창준비대기");
+        if (willAutoInput && rx.Drugs.Count > 0 && targetAutomator is not null)
         {
-            var automator = _automators.FirstOrDefault(a =>
-                a.ProgramId.Equals(settings.TargetProgram, StringComparison.OrdinalIgnoreCase));
-            if (automator is not null)
-            {
-                autoResult = await automator.InputPrescriptionAsync(rx, settings, dryRun: false, ct);
-            }
+            autoResult = await targetAutomator.InputPrescriptionAsync(rx, settings, dryRun: false, ct);
+            Stage("자동입력");
         }
 
         await archiveTask;
+        Stage("사진보관");
 
         sw.Stop();
         rx.ProcessingMs = sw.Elapsed.TotalMilliseconds;
+        rx.StageTimings = string.Join(" | ", stages);
+        Console.WriteLine($"[걸린 시간] 전체 {sw.ElapsedMilliseconds}ms : {rx.StageTimings}");
 
         // Privacy-safe log (never logs patient name, RRN, filename, or drug list)
         _logger.LogInformation("Scan completed ({Source}): {Summary}", sourceLabel, rx.ToSafeSummary());

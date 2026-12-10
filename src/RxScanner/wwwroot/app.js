@@ -838,6 +838,7 @@
       ? ` · ${rx.savedEncrypted ? '암호화 저장됨' : '로컬 저장됨'}`
       : '';
     $('scanMeta').textContent = `스캔 #${rx.scanId} · ${Math.round(rx.processingMs)}ms${resBadge} · 약품 ${rx.drugs.length}종${saveBadge}`;
+    $('scanMeta').title = rx.stageTimings ? `걸린 시간: ${rx.stageTimings}` : '';
 
     $('rxInsurance').value = rx.insuranceType || '건강보험';
     $('rxIssueDate').value = rx.issueDate || '';

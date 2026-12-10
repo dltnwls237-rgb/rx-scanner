@@ -62,6 +62,9 @@ public sealed class PrescriptionData
     public string SavedFilePath { get; set; } = string.Empty;
     public bool SavedEncrypted { get; set; }
     public double ProcessingMs { get; set; }
+
+    /// <summary>단계별 걸린 시간(ms) 요약. 환자 정보 없음.</summary>
+    public string StageTimings { get; set; } = string.Empty;
     public string SourceResolution { get; set; } = string.Empty;
 
     /// <summary>Returns a PII-free summary safe for console/diagnostic logs.</summary>
