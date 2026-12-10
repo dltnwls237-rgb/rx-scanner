@@ -203,6 +203,13 @@ public sealed class ScanPipelineService
         rx.ProcessingMs = sw.Elapsed.TotalMilliseconds;
         rx.StageTimings = string.Join(" | ", stages);
         Console.WriteLine($"[걸린 시간] 전체 {sw.ElapsedMilliseconds}ms : {rx.StageTimings}");
+        try
+        {
+            // 환자 정보 없이 단계별 시간만 남김 (느릴 때 원인 찾기용)
+            File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "scan-timing.log"),
+                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} 전체 {sw.ElapsedMilliseconds}ms : {rx.StageTimings}{Environment.NewLine}");
+        }
+        catch { }
 
         // Privacy-safe log (never logs patient name, RRN, filename, or drug list)
         _logger.LogInformation("Scan completed ({Source}): {Summary}", sourceLabel, rx.ToSafeSummary());

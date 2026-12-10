@@ -50,3 +50,4 @@ local_stamp.*
 *.db
 *.sqlite
 *.sqlite3
+scan-timing.log
