@@ -179,47 +179,23 @@ public sealed class UPharmAutomator : IPharmacyAutomator
         // =========================================================================
         // STEP 1: Patient lookup / new patient registration via 좌측 pnl이름 + Enter
         // =========================================================================
-        // 2026-12-10 약사님 요청: 이름을 넣기 전에 읽은 이름이 맞는지 먼저 묻는다.
-        // [예] → 지금처럼 자동으로 환자를 찾는다. [아니요] → 약사님이 유팜에서 이름을 직접 넣고 환자를 고른 뒤
-        // [확인]을 누르면 나머지(교부번호·기관·의사·질병·약)만 자동으로 넣는다.
+        // 2026-12-10 약사님 요청: 창 하나로 이름 확인. "인식된 이름은 OOO입니다. 맞으면 [예], 틀리면 이름을 입력해 주세요."
+        // 약사님이 창에 이름을 고쳐 쓰면 그 이름으로 유팜에서 환자를 찾는다. [취소]면 자동 입력을 멈춘다.
+        string? chosenName = await NameConfirmDialog.AskAsync(rx.PatientName ?? string.Empty);
+        if (chosenName is null)
+        {
+            result.Warnings.Add("약사님이 이름 확인 창에서 [취소]를 눌러 자동 입력을 멈췄습니다.");
+            result.Success = false;
+            return result;
+        }
+        if (!string.Equals(chosenName, rx.PatientName, StringComparison.Ordinal))
+        {
+            rx.PatientName = chosenName;
+            result.ExecutedSteps.Add("환자 이름은 약사님이 확인 창에 직접 입력");
+        }
+        Win32InputHelper.FocusWindow(window);
+        await Task.Delay(150, ct);
         bool nameConfirmed = true;
-        if (!string.IsNullOrEmpty(rx.PatientName))
-        {
-            nameConfirmed = await Task.Run(() => Win32InputHelper.AskTopMostYesNoDefaultYes(
-                "RxScanner · 환자 이름 확인",
-                $"인식된 환자 이름은 [ {rx.PatientName} ] 입니다.\n\n" +
-                "맞으면 [예]를 눌러 주세요. (Enter = 예)\n\n" +
-                "틀리면 [아니요]를 누르고, 유팜에서 환자 이름을 직접 입력해 환자를 선택해 주세요.\n" +
-                "그다음 뜨는 창에서 [확인]을 누르면 나머지(교부번호·의료기관·의사·질병기호·약)는 자동으로 입력합니다."), ct);
-        }
-        else
-        {
-            nameConfirmed = false;
-        }
-
-        if (!nameConfirmed)
-        {
-            bool goOn = await Task.Run(() => Win32InputHelper.AskTopMostOkCancel(
-                "RxScanner · 이름 직접 입력",
-                (string.IsNullOrEmpty(rx.PatientName) ? "환자 이름을 읽지 못했습니다.\n\n" : string.Empty) +
-                "유팜에서 환자 이름을 직접 입력하고 환자를 선택해 주세요.\n\n" +
-                "다 했으면 [확인]을 눌러 주세요. 나머지는 자동으로 입력합니다.\n" +
-                "[취소]를 누르면 자동 입력을 멈춥니다."), ct);
-            if (!goOn)
-            {
-                result.Warnings.Add("약사님이 이름 확인 창에서 [취소]를 눌러 자동 입력을 멈췄습니다.");
-                result.Success = false;
-                return result;
-            }
-            result.ExecutedSteps.Add("환자 이름은 약사님이 직접 입력 (이름 확인 창에서 [아니요])");
-            Win32InputHelper.FocusWindow(window);
-            await Task.Delay(150, ct);
-        }
-        else
-        {
-            Win32InputHelper.FocusWindow(window);
-            await Task.Delay(80, ct);
-        }
 
         if (nameConfirmed)
         {
