@@ -34,7 +34,11 @@ public sealed class PrescriptionPipelineTests
         Assert.Equal("1234567", rx.RrnBack);
         Assert.Equal("900101-1******", rx.MaskedRrn);
         Assert.Equal(7, rx.UsagePeriodDays);
-        Assert.Contains("J069", rx.DiseaseCodes);
+        // 실패하면 어디서 놓쳤는지 보이게 질병기호 근처 글자 줄(가짜 처방전)을 같이 보여 준다
+        Assert.True(rx.DiseaseCodes.Contains("J069"),
+            $"질병기호 [{string.Join(",", rx.DiseaseCodes)}], 이미지 {layout.ImageWidth}x{layout.ImageHeight}, 줄: " +
+            string.Join(" | ", layout.Lines.Where(l => l.Y > layout.ImageHeight * 0.20 && l.Y < layout.ImageHeight * 0.40)
+                .Select(l => $"'{l.Text}' x{l.X:0} y{l.Y:0} h{l.Height:0} w[{string.Join(",", l.Words.Select(w => $"{w.Text}@{w.X:0},{w.Y:0}"))}]")));
         Assert.Contains("R509", rx.DiseaseCodes);
 
         Assert.Equal(3, rx.Drugs.Count);
