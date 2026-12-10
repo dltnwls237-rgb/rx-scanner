@@ -1520,6 +1520,7 @@ public sealed partial class PrescriptionParser
             '5' => 'S',
             '8' => 'B',
             '0' => 'O',
+            ']' => 'J', // 윈도 글자 읽기가 J를 ']'로 읽는 경우(가짜 처방전 시험에서 확인)
             _ => raw[0]
         };
         string tail = raw[1..]
