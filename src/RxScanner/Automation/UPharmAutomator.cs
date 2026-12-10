@@ -1819,7 +1819,7 @@ public sealed class UPharmAutomator : IPharmacyAutomator
             var cur = focused;
             for (int i = 0; i < 8 && cur is not null; i++)
             {
-                if (Automation.Compare(cur, container)) return true;
+                if (System.Windows.Automation.Automation.Compare(cur, container)) return true;
                 cur = walker.GetParent(cur);
             }
 

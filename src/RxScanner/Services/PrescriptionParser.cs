@@ -921,7 +921,8 @@ public sealed partial class PrescriptionParser
         double minY, maxY;
         if (anchor is not null)
         {
-            minY = anchor.Y - anchor.Height * 0.8;
+            // 질병기호 칸이 두 줄이면 첫 줄은 '질병분류기호' 글자보다 조금 위에 있다 → 위로 넉넉히 본다 (한글 줄은 아래에서 건너뜀)
+            minY = anchor.Y - anchor.Height * 1.8;
             maxY = anchor.Bottom + anchor.Height * 3.2;
         }
         else if (disclaimerWord is not null)

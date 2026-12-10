@@ -48,7 +48,7 @@ public static class NameConfirmDialog
         if (hasName)
         {
             msg.Inlines.Add(new System.Windows.Documents.Run("인식된 이름은 "));
-            msg.Inlines.Add(new System.Windows.Documents.Run(recognizedName) { FontWeight = FontWeights.Bold, FontSize = 22, Foreground = Brushes.DarkBlue });
+            msg.Inlines.Add(new System.Windows.Documents.Run(recognizedName) { FontWeight = FontWeights.Bold, FontSize = 32, Foreground = Brushes.DarkBlue });
             msg.Inlines.Add(new System.Windows.Documents.Run(" 입니다.\n\n맞으면 [예]를 눌러 주세요.\n틀리면 아래에 이름을 입력해 주세요."));
         }
         else
