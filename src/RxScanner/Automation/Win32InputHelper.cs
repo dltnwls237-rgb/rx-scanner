@@ -1073,7 +1073,7 @@ public static class Win32InputHelper
         string e = (expected ?? string.Empty).Trim();
         if (string.Equals(a, e, StringComparison.OrdinalIgnoreCase)) return true;
 
-        // Masked RRN / phone boxes often auto-insert hyphens (e.g. "123456-1234567" == "1234561234567")
+        // Masked RRN / phone boxes often auto-insert hyphens (e.g. "000000-0000000" == "0000000000000")
         if (e.Length >= 6 && e.All(char.IsDigit))
         {
             string aDigits = new(a.Where(char.IsDigit).ToArray());
