@@ -18,6 +18,8 @@ public sealed class PrescriptionPipelineTests
         var preprocessor = new ImagePreprocessor();
         var ocr = new WindowsOcrService();
         var parser = new PrescriptionParser();
+        // Windows 한국어 OCR이 없는 PC(영문 Windows 등)에서는 건너뜀. CI는 한국어 OCR을 설치하고 돌림.
+        if (!ocr.LanguageTag.StartsWith("ko", StringComparison.OrdinalIgnoreCase)) return;
 
         byte[] prepared = await preprocessor.PrepareForOcrAsync(syntheticPng);
         var layout = await ocr.RecognizeAsync(prepared);
@@ -108,7 +110,7 @@ public sealed class PrescriptionPipelineTests
             PatientName = "홍길동",
             RrnFront = "900101",
             RrnBack = "1234567",
-            ClinicCode = "12345678",
+            ClinicCode = "87654321",
             IssueDate = "2026-12-07"
         };
 

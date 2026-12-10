@@ -15,6 +15,12 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
+      - name: Install Korean OCR (Windows.Media.Ocr)
+        shell: pwsh
+        run: |
+          $cap = Get-WindowsCapability -Online -Name "Language.OCR~~~ko-KR*"
+          $cap | Format-Table Name, State
+          if ($cap.State -ne 'Installed') { Add-WindowsCapability -Online -Name $cap.Name | Out-Null }
       - name: Build
         run: dotnet build RxScanner.sln -c Release
       - name: Test
