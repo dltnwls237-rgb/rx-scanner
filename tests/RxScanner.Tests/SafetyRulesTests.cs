@@ -96,3 +96,13 @@ public class ScannerFileCompletenessTests
         Assert.True(RxScanner.Services.ScannerFolderWatcherService.LooksComplete(body, "a.jpg"));
     }
 }
+
+public class FastOcrPathTests
+{
+    [Xunit.Fact]
+    public void FastPath_IsRefused_WhenDrugMasterIsMissing()
+    {
+        var rx = new RxScanner.Models.PrescriptionData();
+        Xunit.Assert.False(RxScanner.Services.ScanPipelineService.IsConfidentFastResult(rx, null, out _));
+    }
+}

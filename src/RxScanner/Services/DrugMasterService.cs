@@ -395,6 +395,20 @@ public sealed class DrugMasterService
         return _byCode.TryGetValue(insuranceCode.Trim(), out var entry) ? entry.OfficialName : null;
     }
 
+    /// <summary>
+    /// 글자로 읽은 약 이름이 그 청구코드의 약가마스터 이름과 얼마나 같은지 (0~1). 코드가 마스터에 없으면 -1.
+    /// 빠른 길(윈도 글자 읽기 결과를 바로 쓸지)을 정할 때, 코드 숫자를 잘못 읽어 다른 약 코드가 된 경우를 걸러낸다.
+    /// </summary>
+    public double NameSimilarityToCode(string insuranceCode, string ocrDrugName)
+    {
+        if (string.IsNullOrWhiteSpace(insuranceCode)) return -1;
+        if (!_byCode.TryGetValue(NormalizeMasterCode(insuranceCode), out var entry)) return -1;
+        string ocrHangul = NormalizeHangulCore(ocrDrugName ?? string.Empty);
+        if (ocrHangul.Length == 0) return 0;
+        return ComputeNameSimilarity(ocrHangul, entry.NormalizedHangulName,
+            ExtractStrengthSignature(ocrDrugName ?? string.Empty), entry.SpecNumbers);
+    }
+
     public bool ContainsCode(string insuranceCode) =>
         !string.IsNullOrWhiteSpace(insuranceCode) && _byCode.ContainsKey(insuranceCode.Trim());
 

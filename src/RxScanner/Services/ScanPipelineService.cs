@@ -20,6 +20,7 @@ public sealed class ScanPipelineService
     private readonly CaptureStorageService _storage;
     private readonly PrescriptionStampService _stampService;
     private readonly SettingsService _settingsService;
+    private readonly DrugMasterService _drugMaster;
     private readonly IEnumerable<IPharmacyAutomator> _automators;
     private readonly ScanEventHub _hub;
     private readonly ILogger<ScanPipelineService> _logger;
@@ -33,6 +34,7 @@ public sealed class ScanPipelineService
         CaptureStorageService storage,
         PrescriptionStampService stampService,
         SettingsService settingsService,
+        DrugMasterService drugMaster,
         IEnumerable<IPharmacyAutomator> automators,
         ScanEventHub hub,
         ILogger<ScanPipelineService> logger)
@@ -44,6 +46,7 @@ public sealed class ScanPipelineService
         _storage = storage;
         _stampService = stampService;
         _settingsService = settingsService;
+        _drugMaster = drugMaster;
         _automators = automators;
         _hub = hub;
         _logger = logger;
@@ -89,37 +92,69 @@ public sealed class ScanPipelineService
         string ocrMode = (settings.OcrEngineMode ?? "auto").Trim().ToLowerInvariant();
         bool useKordoc = ocrMode != "windows" && _kordocOcr.IsAvailable;
 
-        OcrLayoutResult? kordocLayout = null;
-        if (useKordoc)
+        // 1-a. 빠른 길: 윈도 글자 읽기(1초 안)로 먼저 읽고, 약 코드가 모두 약가마스터에 그대로 있고
+        //      약 이름까지 맞으면 바로 그 결과로 입력한다. (kordoc은 이 PC에서 한 장에 17~25초 걸림)
+        //      하나라도 의심스러우면 예전처럼 kordoc으로 다시 읽는다.
+        PrescriptionData? rx = null;
+        PrescriptionData? rxWinFirst = null;
+        if (useKordoc && ocrMode == "auto")
         {
-            kordocLayout = await _kordocOcr.RecognizeAsync(preparedPng, detLongSide: 1280, ct);
-            Stage(kordocLayout is null ? "kordoc(실패)" : "kordoc");
-        }
-
-        OcrLayoutResult primaryLayout;
-        if (kordocLayout is not null && kordocLayout.Lines.Count >= 4)
-        {
-            primaryLayout = kordocLayout;
-        }
-        else
-        {
-            primaryLayout = await _ocr.RecognizeAsync(preparedPng, ct);
-            Stage("윈도OCR");
-        }
-
-        var rx = await _parser.ParseAndRefineAsync(primaryLayout, preparedPng, _preprocessor, _ocr, ct, blackInkOnlyPng);
-        Stage("처방해석");
-
-        // If kordoc was used and key fields are still incomplete, cross-check with Windows.Media.Ocr and keep the richer parse
-        if (kordocLayout is not null && ReferenceEquals(primaryLayout, kordocLayout) && NeedsCameraFallback(rx))
-        {
-            var winLayout = await _ocr.RecognizeAsync(preparedPng, ct);
-            var rxWin = await _parser.ParseAndRefineAsync(winLayout, preparedPng, _preprocessor, _ocr, ct, blackInkOnlyPng);
-            if (ScorePrescriptionCompleteness(rxWin) > ScorePrescriptionCompleteness(rx))
+            try
             {
-                rx = rxWin;
+                var winFirstLayout = await _ocr.RecognizeAsync(preparedPng, ct);
+                rxWinFirst = await _parser.ParseAndRefineAsync(winFirstLayout, preparedPng, _preprocessor, _ocr, ct, blackInkOnlyPng);
+                if (IsConfidentFastResult(rxWinFirst, _drugMaster, out string why))
+                {
+                    rx = rxWinFirst;
+                    Stage("윈도OCR(빠른길 사용)");
+                }
+                else
+                {
+                    Stage($"윈도OCR(빠른길 안 씀: {why})");
+                }
             }
-            Stage("윈도OCR대조");
+            catch (OperationCanceledException) { throw; }
+            catch
+            {
+                rxWinFirst = null;
+                Stage("윈도OCR(빠른길 실패)");
+            }
+        }
+
+        if (rx is null)
+        {
+            OcrLayoutResult? kordocLayout = null;
+            if (useKordoc)
+            {
+                kordocLayout = await _kordocOcr.RecognizeAsync(preparedPng, detLongSide: 1280, ct);
+                Stage(kordocLayout is null ? "kordoc(실패)" : "kordoc");
+            }
+
+            OcrLayoutResult primaryLayout;
+            if (kordocLayout is not null && kordocLayout.Lines.Count >= 4)
+            {
+                primaryLayout = kordocLayout;
+            }
+            else
+            {
+                primaryLayout = await _ocr.RecognizeAsync(preparedPng, ct);
+                Stage("윈도OCR");
+            }
+
+            rx = await _parser.ParseAndRefineAsync(primaryLayout, preparedPng, _preprocessor, _ocr, ct, blackInkOnlyPng);
+            Stage("처방해석");
+
+            // If kordoc was used and key fields are still incomplete, cross-check with Windows.Media.Ocr and keep the richer parse
+            if (kordocLayout is not null && ReferenceEquals(primaryLayout, kordocLayout) && NeedsCameraFallback(rx))
+            {
+                var rxWin = rxWinFirst ?? await _parser.ParseAndRefineAsync(
+                    await _ocr.RecognizeAsync(preparedPng, ct), preparedPng, _preprocessor, _ocr, ct, blackInkOnlyPng);
+                if (ScorePrescriptionCompleteness(rxWin) > ScorePrescriptionCompleteness(rx))
+                {
+                    rx = rxWin;
+                }
+                Stage("윈도OCR대조");
+            }
         }
 
         // Fallback pass for camera photos (skipped on PDFs; on physical scans, tries gentle contrast if incomplete)
@@ -275,6 +310,30 @@ public sealed class ScanPipelineService
 
         var chars = cleaned.Where(c => char.IsLetterOrDigit(c)).ToArray();
         return new string(chars).ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// 윈도 글자 읽기 결과를 kordoc 없이 바로 써도 되는지. 모든 칸이 차 있고, 약마다 청구코드가 약가마스터에
+    /// 그대로 있으며(자동 보정 없음) 읽은 약 이름이 그 코드의 이름과 비슷해야 한다.
+    /// </summary>
+    public static bool IsConfidentFastResult(PrescriptionData rx, DrugMasterService? master, out string reason)
+    {
+        reason = string.Empty;
+        if (NeedsCameraFallback(rx)) { reason = "빈 칸 있음"; return false; }
+        if (rx.RrnFront.Length != 6) { reason = "주민번호 앞자리"; return false; }
+        if (master is null || master.LoadedCount == 0) { reason = "약가마스터 없음"; return false; }
+        if (rx.Warnings.Any(w => w.Contains("약가DB", StringComparison.Ordinal) || w.Contains("약가마스터", StringComparison.Ordinal)))
+        {
+            reason = "약 코드 보정됨";
+            return false;
+        }
+        foreach (var d in rx.Drugs)
+        {
+            double sim = master.NameSimilarityToCode(d.InsuranceCode, d.DrugName);
+            if (sim < 0) { reason = $"{d.LineIndex}번 코드 마스터에 없음"; return false; }
+            if (sim < 0.5) { reason = $"{d.LineIndex}번 이름-코드 불일치"; return false; }
+        }
+        return true;
     }
 
     public static bool NeedsCameraFallback(PrescriptionData rx)
