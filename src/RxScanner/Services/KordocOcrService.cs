@@ -25,7 +25,13 @@ public sealed class KordocOcrService : IDisposable
 
     public string? WorkerScriptPath => _workerScriptPath;
     public bool IsModelCached { get; private set; }
-    public bool IsAvailable => _workerScriptPath is not null && IsModelCached;
+    /// <summary>
+    /// 2026-12-10 약사님 결정: kordoc은 이 약국 PC에서 한 장에 17~25초 걸려 쓰지 않는다(윈도 글자 읽기만 사용).
+    /// 다시 쓰려면 false로 바꾼다.
+    /// </summary>
+    public const bool DisabledByPharmacist = true;
+
+    public bool IsAvailable => !DisabledByPharmacist && _workerScriptPath is not null && IsModelCached;
     public string StatusDescription { get; private set; } = "미설치 (Windows OCR 사용 중)";
 
     public KordocOcrService()
@@ -37,6 +43,12 @@ public sealed class KordocOcrService : IDisposable
 
     public void RefreshAvailability()
     {
+        if (DisabledByPharmacist)
+        {
+            IsModelCached = false;
+            StatusDescription = "사용 안 함 (느려서 윈도 글자 읽기만 사용, 2026-12-10)";
+            return;
+        }
         if (_workerScriptPath is null || _kordocDir is null)
         {
             IsModelCached = false;

@@ -179,7 +179,49 @@ public sealed class UPharmAutomator : IPharmacyAutomator
         // =========================================================================
         // STEP 1: Patient lookup / new patient registration via 좌측 pnl이름 + Enter
         // =========================================================================
+        // 2026-12-10 약사님 요청: 이름을 넣기 전에 읽은 이름이 맞는지 먼저 묻는다.
+        // [예] → 지금처럼 자동으로 환자를 찾는다. [아니요] → 약사님이 유팜에서 이름을 직접 넣고 환자를 고른 뒤
+        // [확인]을 누르면 나머지(교부번호·기관·의사·질병·약)만 자동으로 넣는다.
+        bool nameConfirmed = true;
         if (!string.IsNullOrEmpty(rx.PatientName))
+        {
+            nameConfirmed = await Task.Run(() => Win32InputHelper.AskTopMostYesNoDefaultYes(
+                "RxScanner · 환자 이름 확인",
+                $"인식된 환자 이름은 [ {rx.PatientName} ] 입니다.\n\n" +
+                "맞으면 [예]를 눌러 주세요. (Enter = 예)\n\n" +
+                "틀리면 [아니요]를 누르고, 유팜에서 환자 이름을 직접 입력해 환자를 선택해 주세요.\n" +
+                "그다음 뜨는 창에서 [확인]을 누르면 나머지(교부번호·의료기관·의사·질병기호·약)는 자동으로 입력합니다."), ct);
+        }
+        else
+        {
+            nameConfirmed = false;
+        }
+
+        if (!nameConfirmed)
+        {
+            bool goOn = await Task.Run(() => Win32InputHelper.AskTopMostOkCancel(
+                "RxScanner · 이름 직접 입력",
+                (string.IsNullOrEmpty(rx.PatientName) ? "환자 이름을 읽지 못했습니다.\n\n" : string.Empty) +
+                "유팜에서 환자 이름을 직접 입력하고 환자를 선택해 주세요.\n\n" +
+                "다 했으면 [확인]을 눌러 주세요. 나머지는 자동으로 입력합니다.\n" +
+                "[취소]를 누르면 자동 입력을 멈춥니다."), ct);
+            if (!goOn)
+            {
+                result.Warnings.Add("약사님이 이름 확인 창에서 [취소]를 눌러 자동 입력을 멈췄습니다.");
+                result.Success = false;
+                return result;
+            }
+            result.ExecutedSteps.Add("환자 이름은 약사님이 직접 입력 (이름 확인 창에서 [아니요])");
+            Win32InputHelper.FocusWindow(window);
+            await Task.Delay(150, ct);
+        }
+        else
+        {
+            Win32InputHelper.FocusWindow(window);
+            await Task.Delay(80, ct);
+        }
+
+        if (nameConfirmed)
         {
             var nameEdit = GetEditsByParent("pnl이름", patientAnchorX).FirstOrDefault();
             if (nameEdit is not null)
@@ -535,19 +577,31 @@ public sealed class UPharmAutomator : IPharmacyAutomator
                     }
                     catch { }
 
-                    if (stillInDiseaseBox)
+                    if (stillInDiseaseBox || !IsFocusInside(rxGrid))
                     {
                         // Retry slightly deeper into row 1 + explicit SetFocus on rxGrid
                         try { rxGrid.SetFocus(); } catch { }
                         await Task.Delay(80, ct);
                         Win32InputHelper.ClickScreenPoint(gridRect.Left + 60, gridRect.Top + 48);
-                        await Task.Delay(150, ct);
+                        await Task.Delay(200, ct);
                     }
                 }
                 else
                 {
                     rxGrid.SetFocus();
                     await Task.Delay(180, ct);
+                }
+
+                // 2026-12-10 크라목신 문제: 커서가 질병기호 칸(또는 그 아래 펼쳐진 목록)에 남은 채로 약 코드를 치면
+                // 숫자가 질병기호 칸과 엉뚱한 줄로 들어갔다. 커서가 처방전내역 표 안에 있는 것을 확인하지 못하면
+                // 약은 하나도 치지 않고 약사님께 맡긴다.
+                if (!IsFocusInside(rxGrid))
+                {
+                    result.Warnings.Add("처방전내역 표에 커서를 놓지 못해 약은 입력하지 않았습니다(엉뚱한 칸에 들어가는 것 방지). 약은 직접 입력해 주세요.");
+                    Win32InputHelper.ShowTopMostWarningPopupAsync("RxScanner · 약 입력 멈춤",
+                        "처방전내역 표에 커서를 놓지 못해 약은 입력하지 않았습니다.\n질병기호 칸을 확인하고, 약은 직접 입력해 주세요.");
+                    result.Success = false;
+                    return result;
                 }
 
                 int entered = 0;
@@ -577,6 +631,12 @@ public sealed class UPharmAutomator : IPharmacyAutomator
                             result.Warnings.Add($"{drug.LineIndex}번 약품 입력 중 유팜 포커스가 이탈되어 오입력 방지를 위해 중단했습니다.");
                             break;
                         }
+                    }
+
+                    if (!IsFocusInside(rxGrid))
+                    {
+                        result.Warnings.Add($"{drug.LineIndex}번 약품부터는 커서가 처방전내역 표 밖으로 나가 입력을 멈췄습니다. 나머지 약은 직접 입력해 주세요.");
+                        break;
                     }
 
                     string codeOrName = drug.InsuranceCode;
@@ -1771,6 +1831,34 @@ public sealed class UPharmAutomator : IPharmacyAutomator
             return false;
         }
     }
+
+    /// <summary>지금 키보드 커서(포커스)가 container 안(자신 또는 그 아래)에 있는지.</summary>
+    private static bool IsFocusInside(AutomationElement container)
+    {
+        try
+        {
+            var focused = AutomationElement.FocusedElement;
+            if (focused is null) return false;
+            var walker = TreeWalker.RawViewWalker;
+            var cur = focused;
+            for (int i = 0; i < 8 && cur is not null; i++)
+            {
+                if (Automation.Compare(cur, container)) return true;
+                cur = walker.GetParent(cur);
+            }
+
+            // 셀 편집 상자가 UIA 부모로 이어지지 않는 경우: 창 핸들로 확인
+            IntPtr gridH = new(container.Current.NativeWindowHandle);
+            IntPtr focH = new(focused.Current.NativeWindowHandle);
+            if (gridH != IntPtr.Zero && focH != IntPtr.Zero)
+                return focH == gridH || IsChild(gridH, focH);
+        }
+        catch { }
+        return false;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool IsChild(IntPtr hWndParent, IntPtr hWnd);
 
     private static AutomationElement? FindTopPrescriptionGrid(
         List<(AutomationElement Element, string AutomationId, string ParentId, ControlType ControlType)> controls)

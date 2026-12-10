@@ -60,6 +60,9 @@ public static class Win32InputHelper
     private const uint MB_SETFOREGROUND = 0x00010000;
     private const uint MB_TOPMOST = 0x00040000;
     private const int IDYES = 6;
+    private const uint MB_OKCANCEL = 0x00000001;
+    private const uint MB_ICONINFORMATION = 0x00000040;
+    private const int IDOK = 1;
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
@@ -162,6 +165,36 @@ public static class Win32InputHelper
             int res = MessageBoxW(IntPtr.Zero, message, title,
                 MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_TOPMOST | MB_SETFOREGROUND);
             return res == IDYES;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>맨 위에 뜨는 예/아니요 창. 기본 단추(Enter)는 [예].</summary>
+    public static bool AskTopMostYesNoDefaultYes(string title, string message)
+    {
+        try
+        {
+            int res = MessageBoxW(IntPtr.Zero, message, title,
+                MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND);
+            return res == IDYES;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>맨 위에 뜨는 확인/취소 창. [확인]이면 true.</summary>
+    public static bool AskTopMostOkCancel(string title, string message)
+    {
+        try
+        {
+            int res = MessageBoxW(IntPtr.Zero, message, title,
+                MB_OKCANCEL | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND);
+            return res == IDOK;
         }
         catch
         {
