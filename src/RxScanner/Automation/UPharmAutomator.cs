@@ -493,6 +493,7 @@ public sealed class UPharmAutomator : IPharmacyAutomator
             Win32InputHelper.FocusWindow(window);
             await Task.Delay(120, ct);
         }
+        AutomationElement? lastDiseaseEdit = null;
         if (rx.DiseaseCodes.Count > 0 && Win32InputHelper.IsSameProcessForeground(window))
         {
             var disEdits = GetEditsByParent("tbl질병기호");
@@ -500,7 +501,7 @@ public sealed class UPharmAutomator : IPharmacyAutomator
             for (int i = 0; i < Math.Min(rx.DiseaseCodes.Count, disEdits.Count); i++)
             {
                 var oc = await Win32InputHelper.FillEditControlVerifiedAsync(disEdits[i], rx.DiseaseCodes[i], delay, false, ct);
-                if (oc.Success) filled++;
+                if (oc.Success) { filled++; lastDiseaseEdit = disEdits[i]; }
             }
             if (filled > 0)
                 result.ExecutedSteps.Add($"질병기호 {filled}건 입력 완료 (tbl질병기호)");
@@ -532,7 +533,7 @@ public sealed class UPharmAutomator : IPharmacyAutomator
                 // 2026-12-10 크라목신 문제(약사님): 커서가 질병기호 칸(또는 그 아래 펼쳐진 목록)에 남은 채로 약 코드를 치면
                 // 숫자가 질병기호 칸과 엉뚱한 줄로 들어갔다. 이제 프로그램이 커서 위치를 직접 확인하고,
                 // 처방전내역 표 첫 줄에 들어갈 때까지 여러 방법으로 다시 옮긴다. 그래도 안 될 때만 약사님께 맡긴다.
-                if (!await PlaceCursorInGridRowAsync(rxGrid, window, 0, ct))
+                if (!await PlaceCursorInGridRowAsync(rxGrid, window, 0, ct, lastDiseaseEdit, result))
                 {
                     result.Warnings.Add("처방전내역 표에 커서를 여러 번 옮겨 봤지만 들어가지 않아 약은 입력하지 않았습니다(엉뚱한 칸에 들어가는 것 방지). 약은 직접 입력해 주세요.");
                     Win32InputHelper.ShowTopMostWarningPopupAsync("RxScanner · 약 입력 멈춤",
@@ -1779,8 +1780,37 @@ public sealed class UPharmAutomator : IPharmacyAutomator
     /// 커서를 처방전내역 표 rowIndex번째 줄(0부터) 청구코드 칸에 놓는다. 펼쳐진 목록이 첫 클릭을 먹는 경우가 있어
     /// 확인하면서 최대 5번까지 다시 누른다(기다리는 시간을 점점 늘림). 표 안에 들어간 것이 확인되면 true.
     /// </summary>
-    private static async Task<bool> PlaceCursorInGridRowAsync(AutomationElement rxGrid, AutomationElement window, int rowIndex, CancellationToken ct)
+    private static async Task<bool> PlaceCursorInGridRowAsync(AutomationElement rxGrid, AutomationElement window, int rowIndex, CancellationToken ct,
+        AutomationElement? diseaseEdit = null, AutomationResult? result = null)
     {
+        if (IsFocusInside(rxGrid) && !FocusInDiseaseBox()) return true;
+
+        // 약사님 방법(2026-12-10, 영상 '질병분류기호 입력후 엔터 4번'): 질병기호를 1개든 2개든 넣은 뒤
+        // 엔터를 4번 치면 아래 처방전내역 표로 내려온다. 한 번 칠 때마다 표에 들어갔는지 확인하고 들어가면 바로 멈춘다.
+        if (rowIndex == 0 && diseaseEdit is not null && Win32InputHelper.IsSameProcessForeground(window))
+        {
+            if (!FocusInDiseaseBox())
+            {
+                try { diseaseEdit.SetFocus(); } catch { }
+                await Task.Delay(100, ct);
+            }
+            if (FocusInDiseaseBox())
+            {
+                for (int n = 1; n <= 4; n++)
+                {
+                    if (!Win32InputHelper.IsSameProcessForeground(window)) break;
+                    Win32InputHelper.SendVirtualKey(Win32InputHelper.VK_RETURN);
+                    await Task.Delay(200, ct);
+                    if (IsFocusInside(rxGrid) && !FocusInDiseaseBox())
+                    {
+                        result?.ExecutedSteps.Add($"질병기호 칸에서 엔터 {n}번으로 처방전내역 표에 들어감");
+                        return true;
+                    }
+                }
+            }
+        }
+
+        // 엔터로 안 되면 표 칸을 직접 눌러 옮긴다.
         int[] waits = [150, 250, 400, 600, 900];
         for (int attempt = 0; attempt < waits.Length; attempt++)
         {
