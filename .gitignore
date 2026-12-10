@@ -43,6 +43,8 @@ local_stamp.*
 
 # Local drug master / clinic data files (download locally, do not commit)
 *.csv
+# 심평원 약가마스터(공공데이터)는 저장소에 포함
+!data/*약가마스터*.csv
 *.xlsx
 *.xls
 *.db

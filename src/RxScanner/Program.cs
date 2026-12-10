@@ -115,6 +115,19 @@ var settingsService = new SettingsService();
 var initialSettings = settingsService.Get();
 
 var drugMasterService = new DrugMasterService();
+
+// 약가마스터 CSV를 정하지 않았으면, 저장소 data\ 폴더에 들어 있는 심평원 약가마스터를 이 PC용 사본(local_data\)으로 복사해 씀.
+// (약품 직접 등록이 CSV에 쓰기 때문에 저장소 파일을 직접 고치지 않음 → '새 버전 받기'가 꼬이지 않게)
+if (string.IsNullOrWhiteSpace(initialSettings.DrugMasterCsvPath))
+{
+    string? copied = BundledDrugMaster.CopyNewestToLocal(AppContext.BaseDirectory);
+    if (copied is not null)
+    {
+        initialSettings.DrugMasterCsvPath = copied;
+        initialSettings = settingsService.Update(initialSettings);
+    }
+}
+
 if (!string.IsNullOrWhiteSpace(initialSettings.DrugMasterCsvPath))
 {
     drugMasterService.LoadFromCsv(initialSettings.DrugMasterCsvPath);
@@ -869,6 +882,41 @@ _ = Task.Run(() => app.Services.GetRequiredService<KordocOcrService>().WarmUpAsy
 
 app.Run();
 return 0;
+
+public static class BundledDrugMaster
+{
+    /// <summary>
+    /// Finds the newest "건강보험심사평가원_약가마스터*.csv" in a "data" folder at or above <paramref name="startDir"/>
+    /// and copies it to "&lt;startDir&gt;\local_data\". Returns the copied path, or null when none is bundled.
+    /// </summary>
+    public static string? CopyNewestToLocal(string startDir)
+    {
+        try
+        {
+            var dir = new DirectoryInfo(startDir);
+            for (int up = 0; up < 8 && dir is not null; up++, dir = dir.Parent)
+            {
+                string dataDir = Path.Combine(dir.FullName, "data");
+                if (!Directory.Exists(dataDir)) continue;
+                string? newest = Directory.EnumerateFiles(dataDir, "*약가마스터*.csv")
+                    .OrderByDescending(f => Path.GetFileName(f), StringComparer.Ordinal)
+                    .FirstOrDefault();
+                if (newest is null) continue;
+
+                string localDir = Path.Combine(startDir, "local_data");
+                Directory.CreateDirectory(localDir);
+                string target = Path.Combine(localDir, Path.GetFileName(newest));
+                if (!File.Exists(target)) File.Copy(newest, target);
+                return target;
+            }
+        }
+        catch
+        {
+            // 복사 실패: 약사님이 설정에서 직접 경로를 지정
+        }
+        return null;
+    }
+}
 
 public static class LocalOnlyGuard
 {
