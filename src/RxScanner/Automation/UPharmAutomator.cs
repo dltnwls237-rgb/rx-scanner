@@ -529,56 +529,18 @@ public sealed class UPharmAutomator : IPharmacyAutomator
             var rxGrid = FindTopPrescriptionGrid(controls);
             if (rxGrid is not null)
             {
-                if (Win32InputHelper.TryGetNativeWindowRect(rxGrid, out var gridRect) &&
-                    gridRect.Width > 100 && gridRect.Height > 45)
+                // 2026-12-10 크라목신 문제(약사님): 커서가 질병기호 칸(또는 그 아래 펼쳐진 목록)에 남은 채로 약 코드를 치면
+                // 숫자가 질병기호 칸과 엉뚱한 줄로 들어갔다. 이제 프로그램이 커서 위치를 직접 확인하고,
+                // 처방전내역 표 첫 줄에 들어갈 때까지 여러 방법으로 다시 옮긴다. 그래도 안 될 때만 약사님께 맡긴다.
+                if (!await PlaceCursorInGridRowAsync(rxGrid, window, 0, ct))
                 {
-                    // Click squarely inside Row 1 청구코드 cell (below column header bar at +42px)
-                    // and verify focus actually moved out of tbl질병기호!
-                    int clickX = gridRect.Left + 48;
-                    int clickY = gridRect.Top + 42;
-                    Win32InputHelper.ClickScreenPoint(clickX, clickY);
-                    await Task.Delay(150, ct);
-
-                    // Guard: ensure focus is NOT still stuck in tbl질병기호 before typing any drug code!
-                    bool stillInDiseaseBox = false;
-                    try
-                    {
-                        var focusedEl = AutomationElement.FocusedElement;
-                        if (focusedEl is not null)
-                        {
-                            var parent = TreeWalker.ControlViewWalker.GetParent(focusedEl);
-                            string pid = parent?.Current.AutomationId ?? string.Empty;
-                            stillInDiseaseBox = pid.Equals("tbl질병기호", StringComparison.OrdinalIgnoreCase);
-                        }
-                    }
-                    catch { }
-
-                    if (stillInDiseaseBox || !IsFocusInside(rxGrid))
-                    {
-                        // Retry slightly deeper into row 1 + explicit SetFocus on rxGrid
-                        try { rxGrid.SetFocus(); } catch { }
-                        await Task.Delay(80, ct);
-                        Win32InputHelper.ClickScreenPoint(gridRect.Left + 60, gridRect.Top + 48);
-                        await Task.Delay(200, ct);
-                    }
-                }
-                else
-                {
-                    rxGrid.SetFocus();
-                    await Task.Delay(180, ct);
-                }
-
-                // 2026-12-10 크라목신 문제: 커서가 질병기호 칸(또는 그 아래 펼쳐진 목록)에 남은 채로 약 코드를 치면
-                // 숫자가 질병기호 칸과 엉뚱한 줄로 들어갔다. 커서가 처방전내역 표 안에 있는 것을 확인하지 못하면
-                // 약은 하나도 치지 않고 약사님께 맡긴다.
-                if (!IsFocusInside(rxGrid))
-                {
-                    result.Warnings.Add("처방전내역 표에 커서를 놓지 못해 약은 입력하지 않았습니다(엉뚱한 칸에 들어가는 것 방지). 약은 직접 입력해 주세요.");
+                    result.Warnings.Add("처방전내역 표에 커서를 여러 번 옮겨 봤지만 들어가지 않아 약은 입력하지 않았습니다(엉뚱한 칸에 들어가는 것 방지). 약은 직접 입력해 주세요.");
                     Win32InputHelper.ShowTopMostWarningPopupAsync("RxScanner · 약 입력 멈춤",
-                        "처방전내역 표에 커서를 놓지 못해 약은 입력하지 않았습니다.\n질병기호 칸을 확인하고, 약은 직접 입력해 주세요.");
+                        "처방전내역 표에 커서를 여러 번 옮겨 봤지만 들어가지 않았습니다.\n질병기호 칸을 확인하고, 약은 직접 입력해 주세요.");
                     result.Success = false;
                     return result;
                 }
+                result.ExecutedSteps.Add("커서가 처방전내역 표 첫 줄에 있는 것 확인");
 
                 int entered = 0;
                 int sendBlockedErr = 0;
@@ -609,10 +571,15 @@ public sealed class UPharmAutomator : IPharmacyAutomator
                         }
                     }
 
-                    if (!IsFocusInside(rxGrid))
+                    // 약마다 커서가 표 안(다음 빈 줄)에 있는지 확인하고, 밖이면 그 줄로 다시 옮긴다.
+                    if (!IsFocusInside(rxGrid) || FocusInDiseaseBox())
                     {
-                        result.Warnings.Add($"{drug.LineIndex}번 약품부터는 커서가 처방전내역 표 밖으로 나가 입력을 멈췄습니다. 나머지 약은 직접 입력해 주세요.");
-                        break;
+                        if (!await PlaceCursorInGridRowAsync(rxGrid, window, entered, ct))
+                        {
+                            result.Warnings.Add($"{drug.LineIndex}번 약품부터는 커서를 처방전내역 표로 되돌리지 못해 입력을 멈췄습니다. 나머지 약은 직접 입력해 주세요.");
+                            break;
+                        }
+                        result.ExecutedSteps.Add($"{drug.LineIndex}번 약품 전에 커서를 처방전내역 표 {entered + 1}번째 줄로 다시 옮김");
                     }
 
                     string codeOrName = drug.InsuranceCode;
@@ -623,7 +590,7 @@ public sealed class UPharmAutomator : IPharmacyAutomator
                     await Task.Delay(300, ct);
 
                     // 2) [1회투] + Enter -> lands on [투여횟]
-                    if (!Win32InputHelper.IsSameProcessForeground(window)) { result.Warnings.Add($"{drug.LineIndex}번 약품 입력 중 포커스 이탈 — 안전 중단"); break; }
+                    if (!Win32InputHelper.IsSameProcessForeground(window) || !IsFocusInside(rxGrid)) { result.Warnings.Add($"{drug.LineIndex}번 약품 입력 중 커서가 처방전내역 표를 벗어나 안전하게 멈췄습니다. 이 약부터 직접 확인해 주세요."); break; }
                     if (!string.IsNullOrEmpty(drug.SingleDose))
                         await Win32InputHelper.TypeIntoActiveGridCellAsync(rxGrid, drug.SingleDose, delay, pressEnterAfter: true, ct);
                     else
@@ -631,7 +598,7 @@ public sealed class UPharmAutomator : IPharmacyAutomator
                     await Task.Delay(140, ct);
 
                     // 3) [투여횟] + Enter -> lands on [투약일]
-                    if (!Win32InputHelper.IsSameProcessForeground(window)) { result.Warnings.Add($"{drug.LineIndex}번 약품 입력 중 포커스 이탈 — 안전 중단"); break; }
+                    if (!Win32InputHelper.IsSameProcessForeground(window) || !IsFocusInside(rxGrid)) { result.Warnings.Add($"{drug.LineIndex}번 약품 입력 중 커서가 처방전내역 표를 벗어나 안전하게 멈췄습니다. 이 약부터 직접 확인해 주세요."); break; }
                     if (!string.IsNullOrEmpty(drug.DailyFrequency))
                         await Win32InputHelper.TypeIntoActiveGridCellAsync(rxGrid, drug.DailyFrequency, delay, pressEnterAfter: true, ct);
                     else
@@ -639,7 +606,7 @@ public sealed class UPharmAutomator : IPharmacyAutomator
                     await Task.Delay(140, ct);
 
                     // 4) [투약일] + Enter -> lands on [실소모]
-                    if (!Win32InputHelper.IsSameProcessForeground(window)) { result.Warnings.Add($"{drug.LineIndex}번 약품 입력 중 포커스 이탈 — 안전 중단"); break; }
+                    if (!Win32InputHelper.IsSameProcessForeground(window) || !IsFocusInside(rxGrid)) { result.Warnings.Add($"{drug.LineIndex}번 약품 입력 중 커서가 처방전내역 표를 벗어나 안전하게 멈췄습니다. 이 약부터 직접 확인해 주세요."); break; }
                     if (!string.IsNullOrEmpty(drug.TotalDays))
                         await Win32InputHelper.TypeIntoActiveGridCellAsync(rxGrid, drug.TotalDays, delay, pressEnterAfter: true, ct);
                     else
@@ -647,7 +614,7 @@ public sealed class UPharmAutomator : IPharmacyAutomator
                     await Task.Delay(140, ct);
 
                     // 5) Empty Enter on [실소모] -> commits row & moves to next row's [청구코드]!
-                    if (!Win32InputHelper.IsSameProcessForeground(window)) { result.Warnings.Add($"{drug.LineIndex}번 약품 입력 중 포커스 이탈 — 안전 중단"); break; }
+                    if (!Win32InputHelper.IsSameProcessForeground(window) || !IsFocusInside(rxGrid)) { result.Warnings.Add($"{drug.LineIndex}번 약품 입력 중 커서가 처방전내역 표를 벗어나 안전하게 멈췄습니다. 이 약부터 직접 확인해 주세요."); break; }
                     Win32InputHelper.SendVirtualKey(Win32InputHelper.VK_RETURN);
                     await Task.Delay(220, ct);
 
@@ -1806,6 +1773,83 @@ public sealed class UPharmAutomator : IPharmacyAutomator
         {
             return false;
         }
+    }
+
+    /// <summary>
+    /// 커서를 처방전내역 표 rowIndex번째 줄(0부터) 청구코드 칸에 놓는다. 펼쳐진 목록이 첫 클릭을 먹는 경우가 있어
+    /// 확인하면서 최대 5번까지 다시 누른다(기다리는 시간을 점점 늘림). 표 안에 들어간 것이 확인되면 true.
+    /// </summary>
+    private static async Task<bool> PlaceCursorInGridRowAsync(AutomationElement rxGrid, AutomationElement window, int rowIndex, CancellationToken ct)
+    {
+        int[] waits = [150, 250, 400, 600, 900];
+        for (int attempt = 0; attempt < waits.Length; attempt++)
+        {
+            if (!Win32InputHelper.IsSameProcessForeground(window))
+            {
+                Win32InputHelper.FocusWindow(window);
+                await Task.Delay(120, ct);
+            }
+            var pt = GridRowClickPoint(rxGrid, rowIndex, attempt);
+            if (pt is null)
+            {
+                if (rowIndex > 0) return false; // 그 줄 위치를 모르면 엉뚱한 줄을 누르지 않는다
+                try { rxGrid.SetFocus(); } catch { }
+                await Task.Delay(waits[attempt], ct);
+            }
+            else
+            {
+                if (attempt >= 2) { try { rxGrid.SetFocus(); } catch { } await Task.Delay(60, ct); }
+                Win32InputHelper.ClickScreenPoint(pt.Value.X, pt.Value.Y);
+                await Task.Delay(waits[attempt], ct);
+            }
+            if (IsFocusInside(rxGrid) && !FocusInDiseaseBox()) return true;
+        }
+        return false;
+    }
+
+    /// <summary>표 rowIndex번째 줄 청구코드 칸 화면 좌표. 첫 줄은 표 위치로, 다음 줄은 UIA 줄 위치로 찾는다.</summary>
+    private static (int X, int Y)? GridRowClickPoint(AutomationElement rxGrid, int rowIndex, int attempt)
+    {
+        if (!Win32InputHelper.TryGetNativeWindowRect(rxGrid, out var gridRect) || gridRect.Width <= 100 || gridRect.Height <= 45)
+            return null;
+        int x = gridRect.Left + 48 + (attempt % 2) * 12;
+        try
+        {
+            var rows = rxGrid.FindAll(TreeScope.Children, Condition.TrueCondition)
+                .Cast<AutomationElement>()
+                .Select(e => (Name: e.Current.Name ?? string.Empty, Rect: e.Current.BoundingRectangle))
+                .Where(r => !r.Rect.IsEmpty && r.Rect.Height >= 10 && r.Rect.Height <= 60 &&
+                            r.Name.StartsWith("Row", StringComparison.OrdinalIgnoreCase) &&
+                            !r.Name.Contains("Top", StringComparison.OrdinalIgnoreCase))
+                .OrderBy(r => r.Rect.Top)
+                .ToList();
+            if (rowIndex < rows.Count)
+            {
+                var rr = rows[rowIndex].Rect;
+                int y = (int)(rr.Top + rr.Height / 2);
+                // UIA 좌표와 창 좌표가 어긋나면(화면 배율) 엉뚱한 줄을 누를 수 있으니, 표 안쪽에 맞을 때만 쓴다
+                if (y > gridRect.Top && y < gridRect.Bottom && rr.Left >= gridRect.Left - 4 && rr.Left < gridRect.Left + 80) return (x, y);
+            }
+        }
+        catch { }
+        if (rowIndex == 0) return (x, gridRect.Top + 42 + (attempt % 2) * 6);
+        return null;
+    }
+
+    /// <summary>커서가 질병기호 칸(tbl질병기호) 안에 있는지.</summary>
+    private static bool FocusInDiseaseBox()
+    {
+        try
+        {
+            var cur = AutomationElement.FocusedElement;
+            for (int i = 0; i < 4 && cur is not null; i++)
+            {
+                if ((cur.Current.AutomationId ?? string.Empty).Equals("tbl질병기호", StringComparison.OrdinalIgnoreCase)) return true;
+                cur = TreeWalker.ControlViewWalker.GetParent(cur);
+            }
+        }
+        catch { }
+        return false;
     }
 
     /// <summary>지금 키보드 커서(포커스)가 container 안(자신 또는 그 아래)에 있는지.</summary>
