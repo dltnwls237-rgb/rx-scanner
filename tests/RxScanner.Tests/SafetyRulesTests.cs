@@ -75,3 +75,24 @@ public sealed class SafetyRulesTests
         }
     }
 }
+
+public class ScannerFileCompletenessTests
+{
+    [Fact]
+    public void Pdf_IsComplete_OnlyWithEofMarker()
+    {
+        var half = System.Text.Encoding.ASCII.GetBytes("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n");
+        var full = System.Text.Encoding.ASCII.GetBytes("%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n%%EOF\n");
+        Assert.False(RxScanner.Services.ScannerFolderWatcherService.LooksComplete(half, "a.pdf"));
+        Assert.True(RxScanner.Services.ScannerFolderWatcherService.LooksComplete(full, "a.pdf"));
+    }
+
+    [Fact]
+    public void Jpeg_IsComplete_OnlyWithEndMarker()
+    {
+        var body = new byte[40]; body[0] = 0xFF; body[1] = 0xD8;
+        Assert.False(RxScanner.Services.ScannerFolderWatcherService.LooksComplete(body, "a.jpg"));
+        body[38] = 0xFF; body[39] = 0xD9;
+        Assert.True(RxScanner.Services.ScannerFolderWatcherService.LooksComplete(body, "a.jpg"));
+    }
+}

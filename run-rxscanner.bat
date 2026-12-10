@@ -5,6 +5,8 @@ echo   RxScanner (100%% Offline Local Prescription Scanner)
 echo ============================================================
 echo   Stopping any previous RxScanner instance...
 taskkill /f /im RxScanner.exe >nul 2>&1
+rem Also stop an older copy still holding port 8080 (e.g. started as dotnet RxScanner.dll)
+for /f "tokens=5" %%p in ('netstat -ano ^| findstr ":8080 " ^| findstr LISTENING') do taskkill /f /pid %%p >nul 2>&1
 echo   Starting local server...
 echo   Dashboard: http://localhost:8080
 echo   (Close this window or press Ctrl+C to stop)

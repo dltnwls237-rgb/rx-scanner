@@ -30,6 +30,9 @@ public sealed class ScannerFolderWatcherService : BackgroundService
     private readonly Channel<string> _queue = Channel.CreateUnbounded<string>();
     private readonly ConcurrentDictionary<string, DateTime> _recentlyQueued = new(StringComparer.OrdinalIgnoreCase);
 
+    // 이미 처리한 파일(경로+크기+수정 시각). 스캐너 프로그램이 파일을 잡고 있어 지우지 못해도 다시 입력하지 않게.
+    private readonly ConcurrentDictionary<string, string> _processedSignatures = new(StringComparer.OrdinalIgnoreCase);
+
     private FileSystemWatcher? _watcher;
     private string _activeFolder = string.Empty;
     private bool _enabled;
@@ -196,6 +199,12 @@ public sealed class ScannerFolderWatcherService : BackgroundService
         if (!SupportedExtensions.Contains(ext))
             return;
 
+        if (_processedSignatures.TryGetValue(fullPath, out var doneSig) && doneSig == SignatureOf(fullPath))
+        {
+            TryDeleteQuietly(fullPath); // 남아 있으면 조용히 다시 지워 봄
+            return;
+        }
+
         DateTime now = DateTime.UtcNow;
         if (_recentlyQueued.TryGetValue(fullPath, out var prev) && (now - prev).TotalSeconds < 6)
             return;
@@ -207,18 +216,22 @@ public sealed class ScannerFolderWatcherService : BackgroundService
     private async Task ProcessInboxFileAsync(string filePath, CancellationToken ct)
     {
         if (!File.Exists(filePath)) return;
+        if (_processedSignatures.TryGetValue(filePath, out var doneSig) && doneSig == SignatureOf(filePath)) return;
 
-        // Wait until the scanner software finishes writing & releases file lock
-        if (!await WaitForFileReadyAsync(filePath, ct))
+        // 스캐너 프로그램이 파일을 다 쓸 때까지 기다림.
+        // 예전에는 '다른 프로그램이 전혀 안 잡고 있을 때(독점 열기)'만 읽어서, 엡손 스캔처럼 다음 스캔 때까지
+        // 파일을 잡고 있는 프로그램이면 앞 처방전이 다음 스캔 때에야 입력되었음.
+        // 이제는 같이 열어서 읽고, 파일 끝(PDF %%EOF, JPG FFD9, PNG IEND)과 크기가 그대로인지로 다 쓴 것을 확인.
+        byte[]? rawBytes = await WaitForCompleteFileAsync(filePath, ct);
+        if (rawBytes is null)
         {
             _logger.LogWarning("Timed out waiting for scanner to finish writing file.");
             return;
         }
-
-        if (!File.Exists(filePath)) return;
-
-        byte[] rawBytes = await File.ReadAllBytesAsync(filePath, ct);
         if (rawBytes.Length < 100) return;
+
+        string signature = SignatureOf(filePath);
+        _processedSignatures[filePath] = signature;
 
         string ext = Path.GetExtension(filePath);
         var payload = await _pipeline.ProcessScanAsync(rawBytes, ext, sourceLabel: "scanner", ct);
@@ -244,53 +257,92 @@ public sealed class ScannerFolderWatcherService : BackgroundService
         {
             if (kv.Value < cutoff) _recentlyQueued.TryRemove(kv.Key, out _);
         }
+        foreach (var kv in _processedSignatures)
+        {
+            if (!File.Exists(kv.Key)) _processedSignatures.TryRemove(kv.Key, out _);
+        }
     }
 
-    private static async Task<bool> WaitForFileReadyAsync(string filePath, CancellationToken ct)
+    private static string SignatureOf(string path)
+    {
+        try
+        {
+            var fi = new FileInfo(path);
+            return fi.Exists ? $"{fi.Length}:{fi.LastWriteTimeUtc.Ticks}" : string.Empty;
+        }
+        catch { return string.Empty; }
+    }
+
+    private static async Task<byte[]?> WaitForCompleteFileAsync(string filePath, CancellationToken ct)
     {
         long prevLen = -1;
         int stableCount = 0;
 
-        for (int attempt = 0; attempt < 150; attempt++) // up to ~12 seconds
+        for (int attempt = 0; attempt < 200; attempt++) // 최대 약 16초
         {
             ct.ThrowIfCancellationRequested();
-            if (!File.Exists(filePath)) return false;
+            if (!File.Exists(filePath)) return null;
 
             try
             {
-                var info = new FileInfo(filePath);
-                long curLen = info.Length;
-                if (curLen > 0)
+                using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete);
+                long len = fs.Length;
+                if (len > 0)
                 {
-                    // Probe exclusive read access (throws IOException while scanner still holds write handle)
-                    using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.None))
+                    if (len == prevLen) stableCount++; else stableCount = 0;
+                    prevLen = len;
+
+                    if (stableCount >= 1)
                     {
-                        if (curLen == prevLen)
+                        var buffer = new byte[len];
+                        int read = 0;
+                        while (read < len)
                         {
-                            stableCount++;
-                            if (stableCount >= 1) return true;
+                            int n = await fs.ReadAsync(buffer.AsMemory(read, (int)(len - read)), ct);
+                            if (n == 0) break;
+                            read += n;
                         }
-                        else
-                        {
-                            stableCount = 0;
-                        }
+                        if (read == len && (LooksComplete(buffer, filePath) || stableCount >= 4))
+                            return buffer;
                     }
-                    prevLen = curLen;
                 }
             }
-            catch (IOException)
-            {
-                stableCount = 0;
-            }
-            catch (UnauthorizedAccessException)
-            {
-                stableCount = 0;
-            }
+            catch (IOException) { stableCount = 0; }
+            catch (UnauthorizedAccessException) { stableCount = 0; }
 
             await Task.Delay(80, ct);
         }
 
-        return false;
+        return null;
+    }
+
+    /// <summary>파일 끝 표시로 다 쓴 파일인지 확인 (PDF %%EOF, JPEG FFD9, PNG IEND). 그 밖의 형식은 크기만 봄.</summary>
+    public static bool LooksComplete(byte[] data, string path)
+    {
+        if (data.Length < 16) return false;
+        string ext = Path.GetExtension(path).ToLowerInvariant();
+        int tailLen = Math.Min(2048, data.Length);
+        ReadOnlySpan<byte> tail = data.AsSpan(data.Length - tailLen);
+        switch (ext)
+        {
+            case ".pdf":
+                return tail.IndexOf("%%EOF"u8) >= 0;
+            case ".jpg":
+            case ".jpeg":
+                for (int i = tail.Length - 1; i >= 1 && i >= tail.Length - 64; i--)
+                    if (tail[i - 1] == 0xFF && tail[i] == 0xD9) return true;
+                return false;
+            case ".png":
+                return tail.IndexOf("IEND"u8) >= 0;
+            default:
+                return false; // 크기가 여러 번 그대로면 받아들임
+        }
+    }
+
+    private static void TryDeleteQuietly(string filePath)
+    {
+        try { if (File.Exists(filePath)) File.Delete(filePath); } catch { }
     }
 
     private static void TryDeleteWithRetry(string filePath)
