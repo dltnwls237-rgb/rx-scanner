@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Windows.Automation;
 using RxScanner.Models;
+using RxScanner.Services;
 
 namespace RxScanner.Automation;
 
@@ -19,6 +20,9 @@ public sealed class UPharmAutomator : IPharmacyAutomator
     public string DisplayName => "유팜 (U Pharm System)";
 
     private readonly object _cacheLock = new();
+
+    // 임시공휴일 등 약사님이 설정에 추가한 공휴일 (가산 판단용). Set at the start of each input run.
+    private static IReadOnlyList<string> _extraHolidays = [];
     private IntPtr _cachedWindowHwnd = IntPtr.Zero;
     private List<(AutomationElement Element, string AutomationId, string ParentId, ControlType ControlType)>? _cachedControls;
 
@@ -65,6 +69,7 @@ public sealed class UPharmAutomator : IPharmacyAutomator
         }
 
         var sw = Stopwatch.StartNew();
+        _extraHolidays = settings.ExtraHolidays?.ToList() ?? [];
         var window = Win32InputHelper.FindWindowByTitleKeywords("U pharm", "UPharm", "유팜", "Upharm2016");
         if (window is null)
         {
@@ -188,12 +193,22 @@ public sealed class UPharmAutomator : IPharmacyAutomator
         }
 
         // =========================================================================
-        // STEP 1.5: Night Surcharge (야간할증: 18:00 ~ 09:00)
-        // Ensures the "야간" checkbox on U Pharm's top bar is checked during 18:00~09:00!
+        // STEP 1.5: Night Surcharge (야간: 평일 18:00~09:00, 토요일 13:00 이후)
+        // Ensures the "야간" checkbox on U Pharm's top bar is checked during 야간 hours.
+        // 일요일·공휴일은 공휴 가산이므로 자동으로 건드리지 않고 약사님 확인을 요청.
         // =========================================================================
-        if (IsNightSurchargeHours())
+        var surcharge = CurrentSurcharge();
+        if (surcharge == NightSurchargeDecision.Yes)
         {
             EnsureNightCheckboxChecked(controls, result);
+        }
+        else if (surcharge == NightSurchargeDecision.AskPharmacist)
+        {
+            result.Warnings.Add("오늘은 일요일·공휴일이에요. 공휴 가산(야간 체크 포함)은 저장 전에 약사님이 직접 확인해 주세요.");
+        }
+        if (DateTime.Now.Year > SurchargeCalendar.BuiltInListLastYear)
+        {
+            result.Warnings.Add($"프로그램에 들어 있는 공휴일 목록이 {SurchargeCalendar.BuiltInListLastYear}년까지예요. 새 버전을 받거나 설정에 공휴일을 추가해 주세요.");
         }
 
         // =========================================================================
@@ -1337,11 +1352,8 @@ public sealed class UPharmAutomator : IPharmacyAutomator
 
     private sealed record DialogSweepResult(bool ClosedAny, bool StopForPharmacist, bool NhisHandled = false);
 
-    private static bool IsNightSurchargeHours()
-    {
-        int hour = DateTime.Now.Hour;
-        return hour >= 18 || hour < 9; // 밤 6시(18:00) ~ 다음날 아침 9시 전(08:59)
-    }
+    private static NightSurchargeDecision CurrentSurcharge() =>
+        SurchargeCalendar.Decide(DateTime.Now, _extraHolidays);
 
     private static void EnsureNightCheckboxChecked(
         List<(AutomationElement Element, string AutomationId, string ParentId, ControlType ControlType)> controls,
@@ -1361,7 +1373,7 @@ public sealed class UPharmAutomator : IPharmacyAutomator
                 if (toggle.Current.ToggleState == ToggleState.Off)
                 {
                     toggle.Toggle();
-                    result.ExecutedSteps.Add("야간할증 체크박스 자동 선택 완료 (18:00~09:00)");
+                    result.ExecutedSteps.Add("야간할증 체크박스 자동 선택 완료 (평일 18시~09시, 토요일 13시 이후)");
                 }
             }
         }
@@ -1419,12 +1431,29 @@ public sealed class UPharmAutomator : IPharmacyAutomator
 
                 if (isNightDialog)
                 {
-                    if (IsNightSurchargeHours())
+                    var decision = CurrentSurcharge();
+                    if (decision == NightSurchargeDecision.AskPharmacist)
+                    {
+                        // 일요일·공휴일: 약사님이 직접 [예]/[아니오]를 누를 때까지 최대 60초 기다림
+                        result?.ExecutedSteps.Add("일요일·공휴일 — 야간할증 팝업은 약사님이 직접 선택해 주세요 (60초 대기)");
+                        bool answered = false;
+                        for (int wait = 0; wait < 300; wait++)
+                        {
+                            await Task.Delay(200, ct);
+                            if (!Win32InputHelper.IsWindowAlive(el)) { answered = true; break; }
+                        }
+                        if (!answered)
+                        {
+                            result?.Warnings.Add("야간할증 팝업에 60초 동안 응답이 없어 자동 입력을 멈췄습니다. 팝업을 선택한 뒤 다시 실행해 주세요.");
+                            return new DialogSweepResult(ClosedAny: closedAny, StopForPharmacist: true, NhisHandled: nhisHandled);
+                        }
+                    }
+                    else if (decision == NightSurchargeDecision.Yes)
                     {
                         if (!Win32InputHelper.TryClickChildButtonFast(el, "예") &&
                             !Win32InputHelper.TryInvokeRadioOrButton(el, "예"))
                             Win32InputHelper.SendVirtualKey(Win32InputHelper.VK_RETURN);
-                        result?.ExecutedSteps.Add("야간할증 적용 팝업 → [예] 자동 선택 (18:00~09:00)");
+                        result?.ExecutedSteps.Add("야간할증 적용 팝업 → [예] 자동 선택 (평일 18시~09시, 토요일 13시 이후)");
                     }
                     else
                     {

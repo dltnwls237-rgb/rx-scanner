@@ -7,7 +7,7 @@ namespace RxScanner.Services;
 
 /// <summary>
 /// Unified 100% offline prescription scan pipeline shared by:
-/// - HTTP upload (/api/scan) from PC dropzone or smartphone silent camera
+/// - HTTP upload (/api/scan) from the PC dashboard dropzone (localhost only)
 /// - Real-time physical scanner folder watcher (ScannerFolderWatcherService)
 /// Never transmits any data externally and never logs patient PII.
 /// </summary>

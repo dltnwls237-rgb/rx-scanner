@@ -149,8 +149,6 @@
         kBadge.textContent = `(${data.kordocStatus})`;
         kBadge.style.color = data.kordocAvailable ? '#065f46' : '#b45309';
       }
-      $('qrContainer').innerHTML = data.mobileQrSvg || '';
-      $('mobileUrlText').textContent = data.mobileUrl;
       renderScannerWatchStatus(data.scannerWatch);
       renderArchiveNextStatus(data.archiveNext);
       renderStampStatus(data.stamp);

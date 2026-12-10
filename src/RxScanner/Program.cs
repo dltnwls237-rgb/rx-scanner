@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
-using QRCoder;
 using RxScanner.Automation;
 using RxScanner.Models;
 using RxScanner.Services;
@@ -121,12 +120,9 @@ if (!string.IsNullOrWhiteSpace(initialSettings.DrugMasterCsvPath))
     drugMasterService.LoadFromCsv(initialSettings.DrugMasterCsvPath);
 }
 
-var certDir = Path.Combine(AppContext.BaseDirectory, "certs");
-var localCert = SelfSignedCertService.LoadOrCreateLocalCert(certDir);
-
 builder.WebHost.ConfigureKestrel(kestrel =>
 {
-    // Local PC dashboard (explicit IPv4 + IPv6 loopback so http://localhost:8080 always responds)
+    // PC dashboard ONLY on loopback (localhost). Nothing is exposed to the pharmacy Wi-Fi / LAN.
     kestrel.Listen(IPAddress.Loopback, initialSettings.HttpPort);
     try
     {
@@ -136,12 +132,6 @@ builder.WebHost.ConfigureKestrel(kestrel =>
     {
         // IPv6 disabled on some Windows PCs
     }
-
-    // LAN HTTPS server for smartphone silent camera (getUserMedia requires HTTPS on LAN IP)
-    kestrel.ListenAnyIP(initialSettings.HttpsPort, listen =>
-    {
-        listen.UseHttps(localCert);
-    });
 });
 
 builder.Services.AddSingleton(settingsService);
@@ -164,17 +154,49 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<ScannerFolderWatch
 
 var app = builder.Build();
 
+// Local-only guard:
+// 1) Host header must be localhost/127.0.0.1/[::1] (blocks DNS-rebinding attacks from malicious websites).
+// 2) State-changing requests carrying a foreign Origin are rejected (blocks cross-site form posts / CSRF).
+app.Use(async (ctx, next) =>
+{
+    var remote = ctx.Connection.RemoteIpAddress;
+    if (remote is not null && !IPAddress.IsLoopback(remote))
+    {
+        ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+        return;
+    }
+
+    string host = ctx.Request.Host.Host ?? string.Empty;
+    if (!LocalOnlyGuard.IsLocalHostName(host))
+    {
+        ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+        return;
+    }
+
+    if (!HttpMethods.IsGet(ctx.Request.Method) && !HttpMethods.IsHead(ctx.Request.Method))
+    {
+        string origin = ctx.Request.Headers.Origin.ToString();
+        if (!string.IsNullOrEmpty(origin) && !LocalOnlyGuard.IsLocalOrigin(origin))
+        {
+            ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+    }
+
+    await next();
+});
+
 app.UseDefaultFiles();
 app.UseStaticFiles(new StaticFileOptions
 {
     OnPrepareResponse = ctx =>
     {
-        // Prevent mobile browsers from caching stale camera.js / app.js after updates
+        // Prevent the browser from caching stale app.js after updates
         ctx.Context.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
     }
 });
 
-// Status + LAN URL + QR Code + Scanner Watcher status (100% offline)
+// Status + Scanner Watcher status (100% offline)
 app.MapGet("/api/status", (
     SettingsService settingsSvc,
     WindowsOcrService ocrSvc,
@@ -185,18 +207,6 @@ app.MapGet("/api/status", (
     ScannerFolderWatcherService scannerWatcher) =>
 {
     var s = settingsSvc.Get();
-    var lanIps = SelfSignedCertService.GetLocalLanAddresses().Select(ip => ip.ToString()).ToList();
-    string primaryIp = lanIps.FirstOrDefault() ?? "127.0.0.1";
-    string mobileUrl = $"https://{primaryIp}:{s.HttpsPort}/camera.html";
-
-    string qrSvg;
-    using (var gen = new QRCodeGenerator())
-    using (var data = gen.CreateQrCode(mobileUrl, QRCodeGenerator.ECCLevel.M))
-    using (var svgQr = new SvgQRCode(data))
-    {
-        qrSvg = svgQr.GetGraphic(5, "#0f172a", "#ffffff", drawQuietZones: true);
-    }
-
     var seq = storage.PeekNextSequence(s);
     kordocOcr.RefreshAvailability();
     bool kordocActive = !string.Equals(s.OcrEngineMode, "windows", StringComparison.OrdinalIgnoreCase) && kordocOcr.IsAvailable;
@@ -233,10 +243,7 @@ app.MapGet("/api/status", (
             enabled = s.StampEnabled,
             stampOnArchive = s.StampOnArchive
         },
-        lanIps,
-        mobileUrl,
-        dashboardUrl = $"http://localhost:{s.HttpPort}",
-        mobileQrSvg = qrSvg
+        dashboardUrl = $"http://localhost:{s.HttpPort}"
     });
 });
 
@@ -274,7 +281,6 @@ app.MapGet("/api/settings", (SettingsService settingsSvc, CaptureStorageService 
         s.DrugMasterCsvPath,
         s.KeystrokeDelayMs,
         s.HttpPort,
-        s.HttpsPort,
         s.UPharmControlMap,
         s.PmPlus20ControlMap
     });
@@ -846,7 +852,6 @@ app.MapGet("/api/events", async (HttpContext ctx, ScanEventHub hub, Cancellation
     }
 });
 
-var lanAddresses = SelfSignedCertService.GetLocalLanAddresses();
 Console.WriteLine("============================================================");
 Console.WriteLine("  RxScanner (100% Offline Local Prescription Scanner)");
 Console.WriteLine("============================================================");
@@ -854,10 +859,6 @@ Console.WriteLine($"  PC 대시보드      : http://localhost:{initialSettings.H
 if (initialSettings.EnableScannerWatch && !string.IsNullOrWhiteSpace(initialSettings.ScannerWatchFolder))
 {
     Console.WriteLine($"  스캐너 자동감시폴더: {initialSettings.ScannerWatchFolder}");
-}
-foreach (var ip in lanAddresses)
-{
-    Console.WriteLine($"  스마트폰 무음카메라: https://{ip}:{initialSettings.HttpsPort}/camera.html");
 }
 Console.WriteLine("  * 모든 OCR 및 자동 입력은 약국 PC 내부에서만 100% 오프라인으로 동작합니다.");
 Console.WriteLine("============================================================");
@@ -868,6 +869,20 @@ _ = Task.Run(() => app.Services.GetRequiredService<KordocOcrService>().WarmUpAsy
 
 app.Run();
 return 0;
+
+public static class LocalOnlyGuard
+{
+    public static bool IsLocalHostName(string host) =>
+        host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+        host == "127.0.0.1" ||
+        host == "[::1]" || host == "::1";
+
+    public static bool IsLocalOrigin(string origin)
+    {
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri)) return false;
+        return uri.Scheme == Uri.UriSchemeHttp && IsLocalHostName(uri.Host);
+    }
+}
 
 public sealed class ScanResponsePayload
 {

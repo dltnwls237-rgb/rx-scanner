@@ -6,7 +6,7 @@ echo ============================================================
 echo.
 echo [1/2] kordoc 로컬 패키지 설치 중...
 cd /d "%~dp0tools\kordoc"
-call npm install
+call npm ci
 if errorlevel 1 (
     echo [오류] Node.js 20 이상이 설치되어 있는지 확인해 주세요.
     pause

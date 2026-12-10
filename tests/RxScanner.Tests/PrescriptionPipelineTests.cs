@@ -219,7 +219,7 @@ public sealed class PrescriptionPipelineTests
         using var kordoc = new KordocOcrService();
         if (!kordoc.IsAvailable) return; // Skip gracefully on environments without kordoc installed
 
-        byte[] syntheticPng = SyntheticPrescriptionGenerator.CreateSamplePrescriptionPng();
+        byte[] syntheticPng = SyntheticPrescriptionGenerator.CreateSyntheticPrescriptionPng();
         var preprocessor = new ImagePreprocessor();
         var winOcr = new WindowsOcrService();
         var parser = new PrescriptionParser();

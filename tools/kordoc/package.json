@@ -5,6 +5,6 @@
   "type": "module",
   "description": "100% offline local PP-OCRv5 Korean OCR sidecar powered by chrisryugj/kordoc (MIT)",
   "dependencies": {
-    "kordoc": "latest"
+    "kordoc": "4.25.71"
   }
 }

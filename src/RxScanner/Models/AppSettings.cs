@@ -54,8 +54,20 @@ public sealed class AppSettings
     /// </summary>
     public bool EncryptSavedImages { get; set; } = true;
 
-    /// <summary>Optional local passphrase used to derive AES-256 key (stored locally only).</summary>
+    /// <summary>
+    /// Passphrase used to derive the AES-256 key. Kept in memory only:
+    /// on disk it is written as <see cref="EncryptionPassphraseProtected"/> (Windows DPAPI, current Windows user),
+    /// never as plain text.
+    /// </summary>
     public string EncryptionPassphrase { get; set; } = string.Empty;
+
+    /// <summary>DPAPI-protected (CurrentUser) Base64 form of the passphrase, as stored in local_settings.json.</summary>
+    public string EncryptionPassphraseProtected { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Extra dates (yyyy-MM-dd) to treat as 공휴일 for 가산 decisions, e.g. 임시공휴일 or 선거일 announced later.
+    /// </summary>
+    public List<string> ExtraHolidays { get; set; } = [];
 
     /// <summary>Date (YYYY-MM-DD) for which NextCaptureSequenceNumber override applies (auto-resets on new day).</summary>
     public string NextCaptureSequenceDate { get; set; } = string.Empty;
@@ -89,9 +101,6 @@ public sealed class AppSettings
 
     /// <summary>Delay in ms between simulated UI keystrokes (increase if pharmacy PC is slow).</summary>
     public int KeystrokeDelayMs { get; set; } = 60;
-
-    /// <summary>HTTPS port for LAN silent mobile scanner (avoids common 8443 conflicts).</summary>
-    public int HttpsPort { get; set; } = 18443;
 
     /// <summary>HTTP port for local PC dashboard.</summary>
     public int HttpPort { get; set; } = 8080;
