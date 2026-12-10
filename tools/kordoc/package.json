@@ -1,0 +1,10 @@
+{
+  "name": "rxscanner-kordoc-sidecar",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "100% offline local PP-OCRv5 Korean OCR sidecar powered by chrisryugj/kordoc (MIT)",
+  "dependencies": {
+    "kordoc": "latest"
+  }
+}

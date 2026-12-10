@@ -1,0 +1,4 @@
+#!/bin/sh
+# Pre-commit hook: block sensitive files and potential patient PII from ever entering Git.
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts/check-pii.ps1" -StagedOnly
+exit $?

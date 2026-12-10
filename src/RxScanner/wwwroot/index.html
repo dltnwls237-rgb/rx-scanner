@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RxScanner — 100% 오프라인 약국 처방전 인식기</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <h1>
+      RxScanner
+      <span class="badge badge-offline">100% 오프라인 · 외부전송 0%</span>
+      <span id="ocrBadge" class="badge badge-info">Windows OCR 준비중...</span>
+    </h1>
+    <div id="sseStatus" class="badge badge-info">실시간 대기중</div>
+  </header>
+
+  <main class="container">
+    <!-- Left Column: Live Prescription Review & Drug Table -->
+    <section>
+      <div class="card">
+        <h2>
+          <span>처방전 인식 결과 (검수 후 약국 프로그램 입력)</span>
+          <span id="scanMeta" class="muted">스캔 대기중</span>
+        </h2>
+
+        <div class="scanner-bar" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px;padding:12px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;">
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;width:100%;">
+            <select id="wiaScannerSelect" title="연결된 스캐너" style="flex:1 1 180px;min-width:150px;padding:8px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;">
+              <option value="">연결된 스캐너 검색중...</option>
+            </select>
+            <select id="wiaDpiSelect" title="스캔 해상도" style="padding:8px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;">
+              <option value="150">150 DPI (초고속)</option>
+              <option value="200" selected>200 DPI (추천)</option>
+              <option value="300">300 DPI (고화질)</option>
+              <option value="400">400 DPI (초고화질)</option>
+              <option value="600">600 DPI (최고화질)</option>
+            </select>
+            <select id="wiaColorSelect" title="색상 모드" style="padding:8px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;">
+              <option value="color">컬러 (파란양식 권장)</option>
+              <option value="gray">회색조 (빠름)</option>
+            </select>
+            <select id="wiaSourceSelect" title="급지 방식" style="padding:8px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;">
+              <option value="auto">자동 (급지→평판)</option>
+              <option value="adf">자동급지 (ADF)</option>
+              <option value="flatbed">평판 (유리)</option>
+            </select>
+            <button id="refreshScannersBtn" type="button" class="btn-outline btn-sm" title="스캐너 목록 새로고침">새로고침</button>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;width:100%;margin-top:2px;">
+            <button id="wiaScanAndInputBtn" type="button" class="btn-primary" style="padding:9px 14px;background:#7c3aed;">스캔 + 약국 자동입력</button>
+            <button id="wiaScanNowBtn" type="button" class="btn-primary" style="padding:9px 14px;">스캐너로 바로 스캔</button>
+            <button id="sendToPharmacyBtn" type="button" class="btn-success" style="padding:9px 14px;">약국 프로그램에 자동 입력</button>
+            <button id="openPreviewBtn" type="button" class="btn-outline">처방전 미리보기</button>
+            <button id="dryRunBtn" type="button" class="btn-outline">입력 시뮬레이션 (Dry-Run)</button>
+            <button id="clearBtn" type="button" class="btn-outline">화면 초기화</button>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;width:100%;margin-top:4px;padding-top:8px;border-top:1px dashed #cbd5e1;font-size:0.84rem;">
+            <div style="display:flex;align-items:center;gap:6px;">
+              <label for="defaultScanModeSelect" style="font-weight:600;color:#334155;white-space:nowrap;">스캐너 기본 모드:</label>
+              <select id="defaultScanModeSelect" style="padding:5px 8px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;font-size:0.84rem;">
+                <option value="auto">스캔 + 약국 자동입력 (본체 버튼 연동)</option>
+                <option value="scan">스캔 · 인식만 (검수 후 수동 입력)</option>
+              </select>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;margin-left:auto;flex-wrap:wrap;">
+              <label for="nextSeqInput" style="font-weight:600;color:#334155;white-space:nowrap;">다음 저장 번호:</label>
+              <input id="nextSeqInput" type="number" min="1" max="999999" value="1" style="width:74px;padding:4px 7px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;font-size:0.84rem;" />
+              <button id="applyNextSeqBtn" type="button" class="btn-outline btn-sm">번호 적용</button>
+              <button id="resetNextSeqBtn" type="button" class="btn-outline btn-sm" title="오늘 폴더의 마지막 번호 다음으로 자동 설정">자동</button>
+              <span id="nextSeqPreview" class="muted" style="font-size:0.8rem;"></span>
+            </div>
+          </div>
+          <div id="wiaScanStatus" class="muted" style="width:100%;font-size:0.84rem;display:none;"></div>
+        </div>
+
+        <div id="dropzone" class="dropzone">
+          <strong>처방전 스캐너로 스캔하거나 파일을 놓으면 자동 인식됩니다</strong>
+          <div class="muted" style="margin-top:4px;">스캐너 자동 감시 폴더 지원 · PDF / JPG / PNG / TIFF 드래그 또는 클릭 테스트</div>
+        </div>
+        <input id="fileInput" type="file" accept="image/*,.pdf,.tif,.tiff" hidden />
+
+        <ul id="warningList" class="alert-list"></ul>
+
+        <div class="grid-3" style="margin-top:14px;">
+          <div class="field">
+            <label>보험구분</label>
+            <select id="rxInsurance">
+              <option value="건강보험">건강보험</option>
+              <option value="의료급여">의료급여</option>
+              <option value="산재보험">산재보험</option>
+              <option value="자동차보험">자동차보험</option>
+              <option value="기타">기타</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>교부일자</label>
+            <input id="rxIssueDate" type="text" placeholder="YYYY-MM-DD" />
+          </div>
+          <div class="field">
+            <label>교부번호</label>
+            <input id="rxIssueNumber" type="text" placeholder="00001" />
+          </div>
+
+          <div class="field">
+            <label>환자 성명</label>
+            <input id="rxPatientName" type="text" />
+          </div>
+          <div class="field">
+            <label>주민번호 앞6자리</label>
+            <input id="rxRrnFront" type="text" maxlength="6" />
+          </div>
+          <div class="field">
+            <label>주민번호 뒤7자리 <button id="toggleRrnBtn" type="button" class="btn-outline btn-sm" style="margin-left:6px;padding:1px 6px;">표시</button></label>
+            <input id="rxRrnBack" type="password" maxlength="7" />
+          </div>
+
+          <div class="field">
+            <label>요양기관기호 (8자리)</label>
+            <input id="rxClinicCode" type="text" maxlength="8" />
+          </div>
+          <div class="field">
+            <label>의료기관 명칭</label>
+            <input id="rxClinicName" type="text" />
+          </div>
+          <div class="field">
+            <label>사용기간 (일)</label>
+            <input id="rxUsageDays" type="number" min="1" max="365" />
+          </div>
+
+          <div class="field">
+            <label>처방의료인 성명</label>
+            <input id="rxDoctorName" type="text" />
+          </div>
+          <div class="field">
+            <label>의사 면허번호</label>
+            <input id="rxDoctorLicense" type="text" />
+          </div>
+          <div class="field">
+            <label>질병분류기호 (쉼표 구분)</label>
+            <input id="rxDiseaseCodes" type="text" placeholder="예: J069, R509" />
+          </div>
+        </div>
+
+        <h2 style="margin-top:20px;">
+          <span>처방 의약품 목록 (9자리 보험코드 우선 입력)</span>
+          <button id="addDrugBtn" type="button" class="btn-outline btn-sm">+ 행 추가</button>
+        </h2>
+
+        <table>
+          <thead>
+            <tr>
+              <th style="width:130px;">보험/등록코드</th>
+              <th>약품명 (참고)</th>
+              <th style="width:70px;">1회량</th>
+              <th style="width:65px;">횟수</th>
+              <th style="width:65px;">일수</th>
+              <th style="width:120px;">용법</th>
+              <th style="width:104px;">관리</th>
+            </tr>
+          </thead>
+          <tbody id="drugTableBody">
+            <tr><td colspan="7" class="muted" style="text-align:center;padding:18px;">아직 인식된 처방전이 없습니다.</td></tr>
+          </tbody>
+        </table>
+
+        <ul id="automationLog" class="alert-list" style="margin-top:12px;"></ul>
+      </div>
+    </section>
+
+    <!-- Right Column: Scanner Auto-Watch + Settings + Smartphone QR + UI Inspector -->
+    <aside>
+      <div class="card">
+        <h2>
+          <span>스캐너 자동 연동 (폴더 감시)</span>
+          <span id="scannerWatchBadge" class="badge badge-info">확인중...</span>
+        </h2>
+        <p class="muted" style="margin-top:0;margin-bottom:10px;">
+          스캐너 프로그램(ScanSnap·Canon·Epson·복합기 등)의 저장 폴더를 아래 경로로 지정해 두면,
+          <strong>스캔 버튼만 눌러도</strong> 자동으로 인식되고 약국 프로그램에 입력됩니다.
+        </p>
+
+        <label class="check-row">
+          <input id="settingEnableScannerWatch" type="checkbox" />
+          <span>스캐너 폴더 자동 감시 사용 (PDF · JPG · PNG · TIFF 지원)</span>
+        </label>
+
+        <div class="field" style="margin-top:10px;">
+          <label>스캐너 수신 폴더 (스캐너 저장 경로와 동일하게 입력)</label>
+          <div style="display:flex;gap:6px;">
+            <input id="settingScannerFolder" type="text" placeholder="C:\Users\사용자\RxScanner_Inbox" style="flex:1;" />
+            <button id="applyScannerFolderBtn" type="button" class="btn-primary btn-sm" style="white-space:nowrap;">적용</button>
+            <button id="openScannerFolderBtn" type="button" class="btn-outline btn-sm" style="white-space:nowrap;">폴더 열기</button>
+          </div>
+        </div>
+
+        <label class="check-row" style="margin-top:8px;">
+          <input id="settingDeleteInbox" type="checkbox" />
+          <span>보관 폴더에 안전 저장 후 수신 폴더 원본 자동 정리</span>
+        </label>
+
+        <div id="scannerWatchError" class="muted" style="margin-top:8px;color:#b91c1c;"></div>
+      </div>
+
+      <div class="card">
+        <h2>약국 프로그램 · 저장소 설정</h2>
+        <div class="field" style="margin-bottom:10px;">
+          <label>사용 중인 약국 프로그램</label>
+          <select id="settingTarget">
+            <option value="upharm">유팜 (U Pharm System)</option>
+            <option value="pmplus20">PM+20 (PMPLUS20)</option>
+          </select>
+        </div>
+
+        <div class="field" style="margin-bottom:10px;">
+          <label>오프라인 OCR 엔진 <span id="kordocStatusBadge" class="muted" style="font-weight:600;"></span></label>
+          <select id="settingOcrEngine">
+            <option value="auto">자동 — kordoc PP-OCRv5 Korean 우선 (추천 · 최고 정확도)</option>
+            <option value="kordoc">kordoc PP-OCRv5 Korean 전용 (100% 오프라인)</option>
+            <option value="windows">Windows.Media.Ocr 전용 (초고속)</option>
+          </select>
+        </div>
+
+        <label class="check-row">
+          <input id="settingAutoInput" type="checkbox" />
+          <span>인식 완료 시 즉시 약국 프로그램에 자동 입력 (저장 F12는 항상 수동)</span>
+        </label>
+
+        <div class="field" style="margin-top:10px;">
+          <label>처방전 보관 폴더 (날짜별 폴더 `YYYY-MM-DD\0001.*` 번호순 저장)</label>
+          <input id="settingSaveFolder" type="text" placeholder="C:\Users\사용자\RxScanner_Captures" />
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;">
+          <label class="check-row" style="margin:0;">
+            <input id="settingEncrypt" type="checkbox" />
+            <span>AES-256 암호화 저장 (.rxenc)</span>
+          </label>
+          <span id="encryptStatusBadge" class="badge badge-info">확인중</span>
+        </div>
+
+        <div class="field" style="margin-top:6px;">
+          <label>암호화 비밀번호 (로컬 PC에만 저장 · Git 제외)</label>
+          <div style="display:flex;gap:6px;">
+            <input id="settingPassphrase" type="password" placeholder="암호화 비밀번호 입력 후 [비밀번호 적용]" style="flex:1;" />
+            <button id="applyEncryptBtn" type="button" class="btn-primary btn-sm" style="white-space:nowrap;">비밀번호 적용</button>
+          </div>
+          <div id="encryptHintMsg" class="muted" style="font-size:0.78rem;margin-top:4px;"></div>
+        </div>
+
+        <div style="margin-top:8px;display:flex;gap:8px;align-items:center;">
+          <button id="decryptFileBtn" type="button" class="btn-outline btn-sm">암호화 파일(.rxenc) 열기</button>
+          <input id="decryptFileInput" type="file" accept=".rxenc" hidden />
+          <span id="decryptMsg" class="muted" style="font-size:0.8rem;"></span>
+        </div>
+
+        <div class="field" style="margin-top:10px;">
+          <label>심평원 약가마스터 CSV 경로 <span id="drugMasterBadge" class="muted" style="font-weight:600;"></span></label>
+          <input id="settingDrugCsv" type="text" placeholder="예: C:\Downloads\건강보험심사평가원_약가마스터_의약품표준코드_20261130.csv" />
+        </div>
+
+        <div class="field" style="margin-top:8px;padding:10px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc;">
+          <label style="margin-bottom:4px;display:flex;justify-content:space-between;align-items:center;">
+            <span>약가마스터에 코드없는 약품 등록 (CSV 직접 반영)</span>
+            <span id="masterCustomCountBadge" class="badge badge-info" style="font-size:0.72rem;">0건</span>
+          </label>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <input id="masterDrugName" type="text" placeholder="약품명 (예: 콜민에이정)" style="flex:1 1 130px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;" />
+            <input id="masterDrugCode" type="text" placeholder="코드 (예: A06906591)" style="width:126px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;" />
+            <button id="addMasterDrugBtn" type="button" class="btn-primary btn-sm">마스터등록</button>
+          </div>
+          <div id="masterDrugMsg" class="muted" style="font-size:0.78rem;margin-top:5px;">
+            코드가 없는 약제를 등록하면 위 약가마스터 CSV에 바로 저장되고, 다음 스캔부터 마스터에서 자동 매칭됩니다.
+          </div>
+          <div id="masterCustomDrugList" style="display:flex;flex-direction:column;gap:5px;max-height:170px;overflow-y:auto;margin-top:8px;"></div>
+        </div>
+
+        <div class="field" style="margin-top:10px;">
+          <label>키보드 입력 지연시간 (ms)</label>
+          <input id="settingDelayMs" type="number" min="15" max="500" value="60" />
+        </div>
+
+        <div class="btn-row">
+          <button id="saveSettingsBtn" type="button" class="btn-success">설정 저장 (로컬 전용)</button>
+        </div>
+        <div id="settingsMsg" class="muted" style="margin-top:8px;"></div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>조제내역 도장 이미지 · 출력</span>
+          <span id="stampBadge" class="badge badge-info">미등록</span>
+        </h2>
+        <p class="muted" style="margin-top:0;margin-bottom:8px;">
+          약국 조제확인 도장 이미지(JPG/PNG)를 올리면 <strong>가운데 빈 칸에 조제 날짜를 자동 입력</strong>해 처방전 하단 조제내역 위치에 합성·미리보기·출력할 수 있습니다. (로컬 전용 · Git 제외)
+        </p>
+
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
+          <button id="uploadStampBtn" type="button" class="btn-primary btn-sm">도장 이미지 업로드 (JPG/PNG)</button>
+          <input id="stampFileInput" type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" hidden />
+          <button id="deleteStampBtn" type="button" class="btn-outline btn-sm" style="display:none;">삭제</button>
+        </div>
+        <div id="stampUploadMsg" class="muted" style="font-size:0.8rem;margin-bottom:6px;"></div>
+
+        <div id="stampThumbWrap" style="display:none;text-align:center;padding:8px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;margin-bottom:8px;">
+          <img id="stampThumbImg" alt="도장 미리보기" style="max-width:160px;max-height:160px;object-fit:contain;border:1px dashed #cbd5e1;" />
+        </div>
+
+        <label class="check-row">
+          <input id="settingStampEnabled" type="checkbox" checked />
+          <span>업로드한 처방전 미리보기·출력 시 하단 조제내역에 도장 + 날짜 합성</span>
+        </label>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px;">
+          <div class="field">
+            <label>도장 날짜</label>
+            <input id="stampDateInput" type="text" placeholder="2026. 12. 10" />
+          </div>
+          <div class="field">
+            <label>날짜 잉크색</label>
+            <select id="settingStampColor">
+              <option value="auto">도장색 자동</option>
+              <option value="blue">파랑 (도장색)</option>
+              <option value="black">검정</option>
+              <option value="red">빨강</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px;font-size:0.8rem;">
+          <div class="field">
+            <label>가로 위치 X: <span id="stampXVal">50</span>%</label>
+            <input id="settingStampX" type="range" min="10" max="90" step="0.5" value="50" />
+          </div>
+          <div class="field">
+            <label>세로 위치 Y: <span id="stampYVal">89</span>%</label>
+            <input id="settingStampY" type="range" min="65" max="98" step="0.5" value="89" />
+          </div>
+          <div class="field">
+            <label>도장 크기: <span id="stampWVal">24</span>%</label>
+            <input id="settingStampW" type="range" min="10" max="45" step="0.5" value="24" />
+          </div>
+          <div class="field">
+            <label>날짜 세로 위치: <span id="stampDateYVal">51</span>%</label>
+            <input id="settingStampDateY" type="range" min="25" max="75" step="0.5" value="51" />
+          </div>
+        </div>
+
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+          <button id="uploadPreviewRxBtn" type="button" class="btn-primary btn-sm">처방전 업로드</button>
+          <input id="previewRxFileInput" type="file" accept="image/*,.pdf,.tif,.tiff,.rxenc" hidden />
+          <button id="previewStampedBtn" type="button" class="btn-outline btn-sm">처방전 미리보기</button>
+          <button id="printStampedBtn" type="button" class="btn-success btn-sm">처방전 출력 (인쇄)</button>
+          <button id="saveStampPosBtn" type="button" class="btn-outline btn-sm">위치 저장</button>
+        </div>
+        <div id="previewUploadMsg" class="muted" style="font-size:0.78rem;margin-top:5px;"></div>
+      </div>
+
+      <div class="card">
+        <h2>스마트폰 무음 카메라 연결 (보조)</h2>
+        <div class="qr-box">
+          <div id="qrContainer">QR 생성중...</div>
+          <div id="mobileUrlText" class="url-pill">로딩중...</div>
+          <div class="muted" style="text-align:center;">
+            약국 PC와 <strong>같은 Wi-Fi</strong>에 연결된 스마트폰으로 QR을 스캔해 여세요.
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>약국 프로그램 UI 컨트롤 탐색기</h2>
+        <p class="muted" style="margin-top:0;">
+          유팜 또는 PM+20이 열려 있는 상태에서 입력창 컨트롤 ID를 진단합니다. (보안상 화면 입력값은 읽지 않습니다)
+        </p>
+        <div class="btn-row" style="margin-top:0;margin-bottom:10px;">
+          <button id="inspectBtn" type="button" class="btn-outline">실행 중인 프로그램 창 검사</button>
+        </div>
+        <div id="inspectorOutput" class="inspector-log">검사 대기중...</div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Full-size Stamped Prescription Preview & Print Modal -->
+  <div id="stampPreviewModal" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(15,23,42,0.72);align-items:center;justify-content:center;padding:18px;">
+    <div style="background:#fff;border-radius:14px;max-width:920px;width:100%;max-height:92vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,0.35);">
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid #e2e8f0;background:#f8fafc;">
+        <strong style="font-size:1rem;">조제 도장 처방전 미리보기</strong>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button id="modalCenterPresetBtn" type="button" class="btn-outline btn-sm">하단 정가운데 맞춤</button>
+          <button id="modalSavePosBtn" type="button" class="btn-primary btn-sm">현재 도장 위치 저장</button>
+          <button id="closePreviewModalBtn" type="button" class="btn-outline btn-sm">닫기</button>
+        </div>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:8px 16px;background:#f1f5f9;border-bottom:1px solid #e2e8f0;font-size:0.82rem;">
+        <label>X <input id="modalStampX" type="range" min="10" max="90" step="0.5" value="50" style="width:90px;vertical-align:middle;" /> <span id="modalStampXVal">50</span>%</label>
+        <label>Y <input id="modalStampY" type="range" min="65" max="98" step="0.5" value="89" style="width:90px;vertical-align:middle;" /> <span id="modalStampYVal">89</span>%</label>
+        <label>크기 <input id="modalStampW" type="range" min="10" max="45" step="0.5" value="24" style="width:85px;vertical-align:middle;" /> <span id="modalStampWVal">24</span>%</label>
+        <label>날짜Y <input id="modalStampDateY" type="range" min="25" max="75" step="0.5" value="51" style="width:75px;vertical-align:middle;" /> <span id="modalStampDateYVal">51</span>%</label>
+        <label>날짜 <input id="modalStampDate" type="text" style="width:105px;padding:3px 6px;border:1px solid #cbd5e1;border-radius:6px;" /></label>
+      </div>
+      <div style="flex:1;overflow:auto;padding:16px;text-align:center;background:#cbd5e1;">
+        <img id="previewModalImg" alt="도장 처방전 미리보기" style="max-width:100%;height:auto;background:#fff;box-shadow:0 4px 18px rgba(0,0,0,0.2);" />
+        <div id="previewModalEmpty" class="muted" style="display:none;padding:40px;background:#fff;border-radius:10px;">
+          먼저 처방전을 스캔하거나 파일을 올려 주세요.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js?v=13"></script>
+</body>
+</html>

@@ -1,0 +1,139 @@
+using System.Text.Json.Serialization;
+
+namespace RxScanner.Models;
+
+/// <summary>
+/// Parsed Korean standard prescription ([별지 제10호서식]).
+/// Never log raw patient name or RRN to console or log files.
+/// </summary>
+public sealed class PrescriptionData
+{
+    public string ScanId { get; set; } = Guid.NewGuid().ToString("N")[..12];
+    public DateTime CapturedAt { get; set; } = DateTime.Now;
+
+    /// <summary>건강보험 | 의료급여 | 산재보험 | 자동차보험 | 기타</summary>
+    public string InsuranceType { get; set; } = "건강보험";
+
+    /// <summary>8-digit clinic code (요양기관기호)</summary>
+    public string ClinicCode { get; set; } = string.Empty;
+    public string ClinicName { get; set; } = string.Empty;
+    public string ClinicPhone { get; set; } = string.Empty;
+    public string ClinicFax { get; set; } = string.Empty;
+
+    /// <summary>YYYY-MM-DD extracted from 교부번호</summary>
+    public string IssueDate { get; set; } = string.Empty;
+
+    /// <summary>Serial number from 교부번호 (e.g. 04005)</summary>
+    public string IssueNumber { get; set; } = string.Empty;
+
+    /// <summary>Patient name (PII - never logged)</summary>
+    public string PatientName { get; set; } = string.Empty;
+
+    /// <summary>Patient RRN front 6 digits (PII - never logged)</summary>
+    public string RrnFront { get; set; } = string.Empty;
+
+    /// <summary>Patient RRN back 7 digits (PII - never logged)</summary>
+    public string RrnBack { get; set; } = string.Empty;
+
+    /// <summary>Masked RRN for safe UI display (e.g., 900101-1******)</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public string MaskedRrn =>
+        string.IsNullOrEmpty(RrnFront)
+            ? string.Empty
+            : string.IsNullOrEmpty(RrnBack)
+                ? $"{RrnFront}-*******"
+                : $"{RrnFront}-{RrnBack[0]}******";
+
+    public bool? RrnChecksumValid { get; set; }
+
+    public string DoctorName { get; set; } = string.Empty;
+    public string DoctorLicenseType { get; set; } = "의사";
+    public string DoctorLicenseNumber { get; set; } = string.Empty;
+
+    /// <summary>Disease classification codes (질병분류기호, e.g. J069)</summary>
+    public List<string> DiseaseCodes { get; set; } = [];
+
+    /// <summary>Validity days (사용기간, e.g. 7)</summary>
+    public int? UsagePeriodDays { get; set; }
+
+    public List<PrescriptionDrugItem> Drugs { get; set; } = [];
+
+    public List<string> Warnings { get; set; } = [];
+    public string SavedFilePath { get; set; } = string.Empty;
+    public bool SavedEncrypted { get; set; }
+    public double ProcessingMs { get; set; }
+    public string SourceResolution { get; set; } = string.Empty;
+
+    /// <summary>Returns a PII-free summary safe for console/diagnostic logs.</summary>
+    public string ToSafeSummary() =>
+        $"ScanId={ScanId}, IssueDate={IssueDate}, ClinicCode={ClinicCode}, " +
+        $"DiseaseCodes={DiseaseCodes.Count}, Drugs={Drugs.Count}, Warnings={Warnings.Count}, " +
+        $"ElapsedMs={ProcessingMs:F0}";
+}
+
+public sealed class PrescriptionDrugItem
+{
+    public int LineIndex { get; set; }
+
+    /// <summary>9-digit HIRA EDI insurance code (청구코드 / 보험코드) - primary identifier</summary>
+    public string InsuranceCode { get; set; } = string.Empty;
+
+    /// <summary>OCR drug name (fallback / display reference)</summary>
+    public string DrugName { get; set; } = string.Empty;
+
+    /// <summary>Resolved official name from local DrugMaster CSV, if loaded</summary>
+    public string? MasterDrugName { get; set; }
+
+    /// <summary>1회 투약량 (e.g. "1", "0.5", "2")</summary>
+    public string SingleDose { get; set; } = string.Empty;
+
+    /// <summary>1일 투여횟수 (e.g. "2", "3")</summary>
+    public string DailyFrequency { get; set; } = string.Empty;
+
+    /// <summary>총 투약일수 (e.g. "7", "30")</summary>
+    public string TotalDays { get; set; } = string.Empty;
+
+    /// <summary>용법 (usage directions, if present)</summary>
+    public string UsageNote { get; set; } = string.Empty;
+
+    /// <summary>True when InsuranceCode was resolved by drug name from the local Drug Master CSV.</summary>
+    public bool IsCustomMapped { get; set; }
+
+    public bool IsInsuranceCodeValid => IsValidPharmacyCode(InsuranceCode);
+
+    /// <summary>True if the code is a valid 9-char HIRA/pharmacy code (e.g. 645900370 or A06906591) or a master-mapped code.</summary>
+    public bool HasValidInputCode =>
+        IsInsuranceCodeValid ||
+        (IsCustomMapped && !string.IsNullOrWhiteSpace(InsuranceCode)) ||
+        IsValidCustomPharmacyCode(InsuranceCode);
+
+    public static bool IsValidPharmacyCode(string? code)
+    {
+        if (string.IsNullOrWhiteSpace(code)) return false;
+        string c = code.Trim();
+        if (c.Length != 9) return false;
+        bool hasDigit = false;
+        foreach (char ch in c)
+        {
+            if (ch is >= '0' and <= '9') { hasDigit = true; continue; }
+            if (ch is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z')) continue;
+            return false;
+        }
+        return hasDigit;
+    }
+
+    public static bool IsValidCustomPharmacyCode(string? code)
+    {
+        if (string.IsNullOrWhiteSpace(code)) return false;
+        string c = code.Trim();
+        if (c.Length < 4 || c.Length > 16) return false;
+        int digits = 0;
+        foreach (char ch in c)
+        {
+            if (ch is >= '0' and <= '9') { digits++; continue; }
+            if (ch is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z')) continue;
+            return false;
+        }
+        return digits >= 2;
+    }
+}

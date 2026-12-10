@@ -1,0 +1,280 @@
+using System.Diagnostics;
+using System.Text.Json;
+using RxScanner.Automation;
+using RxScanner.Models;
+
+namespace RxScanner.Services;
+
+/// <summary>
+/// Unified 100% offline prescription scan pipeline shared by:
+/// - HTTP upload (/api/scan) from PC dropzone or smartphone silent camera
+/// - Real-time physical scanner folder watcher (ScannerFolderWatcherService)
+/// Never transmits any data externally and never logs patient PII.
+/// </summary>
+public sealed class ScanPipelineService
+{
+    private readonly ImagePreprocessor _preprocessor;
+    private readonly WindowsOcrService _ocr;
+    private readonly KordocOcrService _kordocOcr;
+    private readonly PrescriptionParser _parser;
+    private readonly CaptureStorageService _storage;
+    private readonly PrescriptionStampService _stampService;
+    private readonly SettingsService _settingsService;
+    private readonly IEnumerable<IPharmacyAutomator> _automators;
+    private readonly ScanEventHub _hub;
+    private readonly ILogger<ScanPipelineService> _logger;
+    private readonly JsonSerializerOptions _jsonOptions = new(JsonSerializerDefaults.Web);
+
+    public ScanPipelineService(
+        ImagePreprocessor preprocessor,
+        WindowsOcrService ocr,
+        KordocOcrService kordocOcr,
+        PrescriptionParser parser,
+        CaptureStorageService storage,
+        PrescriptionStampService stampService,
+        SettingsService settingsService,
+        IEnumerable<IPharmacyAutomator> automators,
+        ScanEventHub hub,
+        ILogger<ScanPipelineService> logger)
+    {
+        _preprocessor = preprocessor;
+        _ocr = ocr;
+        _kordocOcr = kordocOcr;
+        _parser = parser;
+        _storage = storage;
+        _stampService = stampService;
+        _settingsService = settingsService;
+        _automators = automators;
+        _hub = hub;
+        _logger = logger;
+    }
+
+    public async Task<ScanResponsePayload> ProcessScanAsync(
+        byte[] rawBytes,
+        string extension,
+        string sourceLabel = "upload",
+        CancellationToken ct = default,
+        bool? forceAutoInput = null)
+    {
+        var sw = Stopwatch.StartNew();
+        var settings = _settingsService.Get();
+
+        string ext = string.IsNullOrWhiteSpace(extension) ? ".jpg" : extension;
+        if (ImagePreprocessor.IsPdf(rawBytes)) ext = ".pdf";
+
+        bool isCleanScan = sourceLabel.StartsWith("WIA", StringComparison.OrdinalIgnoreCase) ||
+                           sourceLabel.Equals("scanner", StringComparison.OrdinalIgnoreCase);
+
+        // 1. Preprocess (+ automatic deskew + blue-form ink separation) & run 100% offline OCR
+        // Primary: kordoc PP-OCRv5 Korean (11,945-char Hangul model, KORDOC_OFFLINE=1) when available,
+        // with Windows.Media.Ocr automatic fallback & completeness guard so accuracy only ever improves!
+        var (preparedPng, blackInkOnlyPng) = await _preprocessor.PrepareForOcrDualAsync(rawBytes, ct, isCleanScan: isCleanScan);
+        string ocrMode = (settings.OcrEngineMode ?? "auto").Trim().ToLowerInvariant();
+        bool useKordoc = ocrMode != "windows" && _kordocOcr.IsAvailable;
+
+        OcrLayoutResult? kordocLayout = null;
+        if (useKordoc)
+        {
+            kordocLayout = await _kordocOcr.RecognizeAsync(preparedPng, detLongSide: 1280, ct);
+        }
+
+        OcrLayoutResult primaryLayout;
+        if (kordocLayout is not null && kordocLayout.Lines.Count >= 4)
+        {
+            primaryLayout = kordocLayout;
+        }
+        else
+        {
+            primaryLayout = await _ocr.RecognizeAsync(preparedPng, ct);
+        }
+
+        var rx = await _parser.ParseAndRefineAsync(primaryLayout, preparedPng, _preprocessor, _ocr, ct, blackInkOnlyPng);
+
+        // If kordoc was used and key fields are still incomplete, cross-check with Windows.Media.Ocr and keep the richer parse
+        if (kordocLayout is not null && ReferenceEquals(primaryLayout, kordocLayout) && NeedsCameraFallback(rx))
+        {
+            var winLayout = await _ocr.RecognizeAsync(preparedPng, ct);
+            var rxWin = await _parser.ParseAndRefineAsync(winLayout, preparedPng, _preprocessor, _ocr, ct, blackInkOnlyPng);
+            if (ScorePrescriptionCompleteness(rxWin) > ScorePrescriptionCompleteness(rx))
+            {
+                rx = rxWin;
+            }
+        }
+
+        // Fallback pass for camera photos (skipped on PDFs; on physical scans, tries gentle contrast if incomplete)
+        if (!ImagePreprocessor.IsPdf(rawBytes) && !isCleanScan && NeedsCameraFallback(rx))
+        {
+            byte[] gentlePng = await _preprocessor.PrepareGentleGrayscaleAsync(rawBytes, ct);
+            var gentleLayout = (useKordoc ? await _kordocOcr.RecognizeAsync(gentlePng, detLongSide: 1280, ct) : null)
+                               ?? await _ocr.RecognizeAsync(gentlePng, ct);
+            var rx2 = await _parser.ParseAndRefineAsync(gentleLayout, gentlePng, _preprocessor, _ocr, ct, blackInkOnlyPng: null);
+
+            if (ScorePrescriptionCompleteness(rx2) > ScorePrescriptionCompleteness(rx))
+            {
+                rx = rx2;
+            }
+        }
+
+        // 1.5 Apply pharmacist's local custom drug mappings for uncoded / non-reimbursed drugs (비급여 등)
+        ApplyCustomDrugMappings(rx, settings.CustomDrugMappings);
+
+        string dims = ImagePreprocessor.DescribeSourceDimensions(rawBytes);
+        rx.SourceResolution = string.IsNullOrEmpty(dims)
+            ? sourceLabel
+            : sourceLabel == "upload"
+                ? dims
+                : $"{(sourceLabel == "scanner" ? "스캐너" : sourceLabel)} · {dims}";
+
+        // 1.8 Keep clean original page image in RAM for instant stamped preview & A4 printing
+        bool isPdfOrTiff = ImagePreprocessor.IsPdf(rawBytes) ||
+                           ext.Equals(".tif", StringComparison.OrdinalIgnoreCase) ||
+                           ext.Equals(".tiff", StringComparison.OrdinalIgnoreCase);
+        byte[] displaySourceBytes = isPdfOrTiff ? preparedPng : rawBytes;
+        _stampService.SetLatestScanImage(displaySourceBytes, rx.ScanId);
+
+        // 2. Start archiving original capture (with optional AES-256 encryption) IN PARALLEL
+        //    so U Pharm starts typing the patient name immediately.
+        //    (Dispensing stamp overlay is applied ONLY on explicit preview/print file upload, never mutating scanned archives.)
+        Task archiveTask = Task.Run(async () =>
+        {
+            try
+            {
+                var (savedPath, encrypted, encNotice, usedSeqNo) = await _storage.SaveCaptureAsync(
+                    rawBytes, ext, rx.ScanId, settings, ct);
+                rx.SavedFilePath = savedPath;
+                rx.SavedEncrypted = encrypted;
+                if (!string.IsNullOrEmpty(encNotice))
+                {
+                    rx.Warnings.Add(encNotice);
+                }
+
+                string today = DateTime.Now.ToString("yyyy-MM-dd");
+                if (settings.NextCaptureSequenceNumber.HasValue &&
+                    string.Equals(settings.NextCaptureSequenceDate, today, StringComparison.Ordinal))
+                {
+                    var latest = _settingsService.Get();
+                    latest.NextCaptureSequenceDate = today;
+                    latest.NextCaptureSequenceNumber = usedSeqNo + 1;
+                    _settingsService.Update(latest);
+                }
+            }
+            catch (Exception ex)
+            {
+                rx.Warnings.Add($"사진 저장 실패: {ex.Message}");
+            }
+        }, ct);
+
+        // 3. Optional auto-input into U Pharm or PM+20 immediately while archiving runs in background!
+        AutomationResult? autoResult = null;
+        bool shouldAutoInput = forceAutoInput ?? settings.AutoInputOnScan;
+        if (shouldAutoInput && rx.Drugs.Count > 0)
+        {
+            var automator = _automators.FirstOrDefault(a =>
+                a.ProgramId.Equals(settings.TargetProgram, StringComparison.OrdinalIgnoreCase));
+            if (automator is not null)
+            {
+                autoResult = await automator.InputPrescriptionAsync(rx, settings, dryRun: false, ct);
+            }
+        }
+
+        await archiveTask;
+
+        sw.Stop();
+        rx.ProcessingMs = sw.Elapsed.TotalMilliseconds;
+
+        // Privacy-safe log (never logs patient name, RRN, filename, or drug list)
+        _logger.LogInformation("Scan completed ({Source}): {Summary}", sourceLabel, rx.ToSafeSummary());
+
+        var payload = new ScanResponsePayload
+        {
+            Prescription = rx,
+            Automation = autoResult
+        };
+
+        // Broadcast to connected PC dashboards via SSE
+        _hub.Publish(JsonSerializer.Serialize(payload, _jsonOptions));
+
+        return payload;
+    }
+
+    public static void ApplyCustomDrugMappings(PrescriptionData rx, List<CustomDrugMapping>? mappings)
+    {
+        if (mappings is null || mappings.Count == 0 || rx.Drugs.Count == 0) return;
+
+        // Sort longest keyword first so more specific entries match before shorter generic keywords
+        var ordered = mappings
+            .Where(m => !string.IsNullOrWhiteSpace(m.MatchKeyword) && !string.IsNullOrWhiteSpace(m.MappedCode))
+            .Select(m => (Mapping: m, NormKey: NormalizeDrugKeyword(m.MatchKeyword)))
+            .Where(x => x.NormKey.Length >= 2)
+            .OrderByDescending(x => x.NormKey.Length)
+            .ToList();
+
+        if (ordered.Count == 0) return;
+
+        foreach (var drug in rx.Drugs)
+        {
+            if (drug.IsInsuranceCodeValid) continue;
+
+            string normName = NormalizeDrugKeyword(drug.MasterDrugName ?? drug.DrugName);
+            if (string.IsNullOrEmpty(normName)) continue;
+
+            var hit = ordered.FirstOrDefault(x => normName.Contains(x.NormKey, StringComparison.OrdinalIgnoreCase));
+            if (hit.Mapping is not null)
+            {
+                drug.InsuranceCode = hit.Mapping.MappedCode.Trim();
+                drug.IsCustomMapped = true;
+                if (!string.IsNullOrWhiteSpace(hit.Mapping.DisplayName))
+                {
+                    drug.MasterDrugName = hit.Mapping.DisplayName.Trim();
+                }
+
+                // Clear the missing-code warning for this line now that it is resolved
+                string missingPrefix = $"{drug.LineIndex}번 약품의 9자리 보험코드가 누락";
+                rx.Warnings.RemoveAll(w => w.StartsWith(missingPrefix, StringComparison.Ordinal));
+                rx.Warnings.Add($"[등록코드 자동적용] {drug.LineIndex}번 약품 '{hit.Mapping.MatchKeyword}' → {drug.InsuranceCode}");
+            }
+        }
+    }
+
+    private static string NormalizeDrugKeyword(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+        string cleaned = text
+            .Replace("(비급여)", string.Empty, StringComparison.OrdinalIgnoreCase)
+            .Replace("[비급여]", string.Empty, StringComparison.OrdinalIgnoreCase)
+            .Replace("비급여", string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        var chars = cleaned.Where(c => char.IsLetterOrDigit(c)).ToArray();
+        return new string(chars).ToLowerInvariant();
+    }
+
+    public static bool NeedsCameraFallback(PrescriptionData rx)
+    {
+        if (rx.Drugs.Count == 0) return true;
+        if (rx.Drugs.Any(d => !d.IsInsuranceCodeValid || string.IsNullOrEmpty(d.SingleDose) || string.IsNullOrEmpty(d.DailyFrequency) || string.IsNullOrEmpty(d.TotalDays)))
+            return true;
+        if (string.IsNullOrEmpty(rx.PatientName) || rx.ClinicCode.Length != 8 || string.IsNullOrEmpty(rx.IssueDate))
+            return true;
+        if (string.IsNullOrEmpty(rx.DoctorLicenseNumber) || rx.DiseaseCodes.Count == 0)
+            return true;
+        return false;
+    }
+
+    public static int ScorePrescriptionCompleteness(PrescriptionData rx)
+    {
+        int score = 0;
+        score += rx.Drugs.Count * 3;
+        score += rx.Drugs.Count(d => d.IsInsuranceCodeValid) * 10;
+        score += rx.Drugs.Count(d => !string.IsNullOrEmpty(d.SingleDose) && !string.IsNullOrEmpty(d.DailyFrequency) && !string.IsNullOrEmpty(d.TotalDays)) * 5;
+        if (rx.ClinicCode.Length == 8) score += 6;
+        if (!string.IsNullOrEmpty(rx.IssueDate)) score += 4;
+        if (!string.IsNullOrEmpty(rx.IssueNumber)) score += 4;
+        if (!string.IsNullOrEmpty(rx.PatientName)) score += 5;
+        if (rx.RrnFront.Length == 6) score += 4;
+        if (!string.IsNullOrEmpty(rx.DoctorName)) score += 3;
+        if (!string.IsNullOrEmpty(rx.DoctorLicenseNumber)) score += 3;
+        if (rx.DiseaseCodes.Count > 0) score += 3;
+        if (rx.UsagePeriodDays.HasValue) score += 2;
+        return score;
+    }
+}

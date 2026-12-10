@@ -1,0 +1,50 @@
+# Build & IDE outputs
+bin/
+obj/
+node_modules/
+tools/kordoc/models/
+.vs/
+.vscode/
+*.user
+*.suo
+TestResults/
+
+# ==========================================================
+# STRICT PRIVACY / PII EXCLUSIONS (NEVER COMMIT PATIENT DATA)
+# ==========================================================
+captures/
+capture/
+local_data/
+logs/
+certs/
+exports/
+local_settings.json
+local_stamp.*
+*.local.json
+.env
+.env.*
+
+# Block all image, PDF, and encrypted capture files from git
+*.jpg
+*.jpeg
+*.png
+*.bmp
+*.gif
+*.tif
+*.tiff
+*.webp
+*.heic
+*.pdf
+*.rxenc
+*.pfx
+*.pem
+*.key
+*.crt
+
+# Local drug master / clinic data files (download locally, do not commit)
+*.csv
+*.xlsx
+*.xls
+*.db
+*.sqlite
+*.sqlite3
