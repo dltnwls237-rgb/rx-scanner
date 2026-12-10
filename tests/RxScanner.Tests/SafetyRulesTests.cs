@@ -97,12 +97,17 @@ public class ScannerFileCompletenessTests
     }
 }
 
-public class FastOcrPathTests
+
+public class NameRefinerTests
 {
-    [Xunit.Fact]
-    public void FastPath_IsRefused_WhenDrugMasterIsMissing()
+    [Theory]
+    [InlineData("김길동", "성명 김길동", true, null)]          // 같게 읽음 → 그대로
+    [InlineData("김길돔", "성명 김길동", true, "김길동")]      // ㅁ/ㅇ 한 글자 → kordoc
+    [InlineData("김길돔", "박철수", true, null)]               // 전혀 다름 → 그대로
+    [InlineData("행복약국의원", "명칭 행복얃국의원", false, "행복얃국의원")]
+    [InlineData("가나다라마바", "전혀다른병원이름", false, null)]
+    public void PickCorrection_OnlyFixesOneOrTwoSyllables(string current, string kordoc, bool person, string? expected)
     {
-        var rx = new RxScanner.Models.PrescriptionData();
-        Xunit.Assert.False(RxScanner.Services.ScanPipelineService.IsConfidentFastResult(rx, null, out _));
+        Assert.Equal(expected, NameRefiner.PickCorrection(current, kordoc, person));
     }
 }

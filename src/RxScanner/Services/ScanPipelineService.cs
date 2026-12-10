@@ -20,7 +20,6 @@ public sealed class ScanPipelineService
     private readonly CaptureStorageService _storage;
     private readonly PrescriptionStampService _stampService;
     private readonly SettingsService _settingsService;
-    private readonly DrugMasterService _drugMaster;
     private readonly IEnumerable<IPharmacyAutomator> _automators;
     private readonly ScanEventHub _hub;
     private readonly ILogger<ScanPipelineService> _logger;
@@ -34,7 +33,6 @@ public sealed class ScanPipelineService
         CaptureStorageService storage,
         PrescriptionStampService stampService,
         SettingsService settingsService,
-        DrugMasterService drugMaster,
         IEnumerable<IPharmacyAutomator> automators,
         ScanEventHub hub,
         ILogger<ScanPipelineService> logger)
@@ -46,7 +44,6 @@ public sealed class ScanPipelineService
         _storage = storage;
         _stampService = stampService;
         _settingsService = settingsService;
-        _drugMaster = drugMaster;
         _automators = automators;
         _hub = hub;
         _logger = logger;
@@ -92,9 +89,11 @@ public sealed class ScanPipelineService
         string ocrMode = (settings.OcrEngineMode ?? "auto").Trim().ToLowerInvariant();
         bool useKordoc = ocrMode != "windows" && _kordocOcr.IsAvailable;
 
-        // 1-a. 빠른 길: 윈도 글자 읽기(1초 안)로 먼저 읽고, 약 코드가 모두 약가마스터에 그대로 있고
-        //      약 이름까지 맞으면 바로 그 결과로 입력한다. (kordoc은 이 PC에서 한 장에 17~25초 걸림)
-        //      하나라도 의심스러우면 예전처럼 kordoc으로 다시 읽는다.
+        // 1-a. 약사님 방식(2026-12-10): 처방전 전체는 빠른 윈도 글자 읽기(1초 안)로 읽는다.
+        //      약은 청구코드로 약가마스터에서 1차로 걸러지므로 kordoc을 쓰지 않고,
+        //      ㅁ/ㅇ 같은 받침·모음을 자주 틀리는 환자 성명·의료기관 이름·처방의사 이름 3곳만
+        //      그 부분을 잘라 kordoc으로 다시 읽는다. (처방전 전체를 kordoc으로 읽으면 이 PC에서 17~25초)
+        //      윈도 글자 읽기가 약이나 환자 이름을 아예 못 찾았을 때만 예전처럼 전체를 kordoc으로 읽는다.
         PrescriptionData? rx = null;
         PrescriptionData? rxWinFirst = null;
         if (useKordoc && ocrMode == "auto")
@@ -103,21 +102,24 @@ public sealed class ScanPipelineService
             {
                 var winFirstLayout = await _ocr.RecognizeAsync(preparedPng, ct);
                 rxWinFirst = await _parser.ParseAndRefineAsync(winFirstLayout, preparedPng, _preprocessor, _ocr, ct, blackInkOnlyPng);
-                if (IsConfidentFastResult(rxWinFirst, _drugMaster, out string why))
+                Stage("윈도OCR+해석");
+                if (rxWinFirst.Drugs.Count > 0 && !string.IsNullOrEmpty(rxWinFirst.PatientName))
                 {
                     rx = rxWinFirst;
-                    Stage("윈도OCR(빠른길 사용)");
+                    string fixedNames = await NameRefiner.RefineAsync(rx, winFirstLayout, preparedPng, _kordocOcr, ct);
+                    Stage($"이름 3곳 kordoc{fixedNames}");
                 }
                 else
                 {
-                    Stage($"윈도OCR(빠른길 안 씀: {why})");
+                    Stage("윈도OCR로 약·이름 못 찾음 → 전체 kordoc");
                 }
             }
-            catch (OperationCanceledException) { throw; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch
             {
+                rx = null;
                 rxWinFirst = null;
-                Stage("윈도OCR(빠른길 실패)");
+                Stage("윈도OCR 실패 → 전체 kordoc");
             }
         }
 
@@ -310,30 +312,6 @@ public sealed class ScanPipelineService
 
         var chars = cleaned.Where(c => char.IsLetterOrDigit(c)).ToArray();
         return new string(chars).ToLowerInvariant();
-    }
-
-    /// <summary>
-    /// 윈도 글자 읽기 결과를 kordoc 없이 바로 써도 되는지. 모든 칸이 차 있고, 약마다 청구코드가 약가마스터에
-    /// 그대로 있으며(자동 보정 없음) 읽은 약 이름이 그 코드의 이름과 비슷해야 한다.
-    /// </summary>
-    public static bool IsConfidentFastResult(PrescriptionData rx, DrugMasterService? master, out string reason)
-    {
-        reason = string.Empty;
-        if (NeedsCameraFallback(rx)) { reason = "빈 칸 있음"; return false; }
-        if (rx.RrnFront.Length != 6) { reason = "주민번호 앞자리"; return false; }
-        if (master is null || master.LoadedCount == 0) { reason = "약가마스터 없음"; return false; }
-        if (rx.Warnings.Any(w => w.Contains("약가DB", StringComparison.Ordinal) || w.Contains("약가마스터", StringComparison.Ordinal)))
-        {
-            reason = "약 코드 보정됨";
-            return false;
-        }
-        foreach (var d in rx.Drugs)
-        {
-            double sim = master.NameSimilarityToCode(d.InsuranceCode, d.DrugName);
-            if (sim < 0) { reason = $"{d.LineIndex}번 코드 마스터에 없음"; return false; }
-            if (sim < 0.5) { reason = $"{d.LineIndex}번 이름-코드 불일치"; return false; }
-        }
-        return true;
     }
 
     public static bool NeedsCameraFallback(PrescriptionData rx)
