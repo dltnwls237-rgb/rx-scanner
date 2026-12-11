@@ -557,7 +557,6 @@ public sealed class UPharmAutomator : IPharmacyAutomator
                 result.ExecutedSteps.Add("커서가 처방전내역 표 첫 줄에 있는 것 확인");
 
                 int entered = 0;
-                var enteredCodes = new List<string>();
                 int sendBlockedErr = 0;
                 foreach (var drug in rx.Drugs)
                 {
@@ -634,23 +633,6 @@ public sealed class UPharmAutomator : IPharmacyAutomator
                     await Task.Delay(220, ct);
 
                     entered++;
-                    enteredCodes.Add(codeOrName);
-                    result.ExecutedSteps.Add($"{drug.LineIndex}번 약품 코드 {codeOrName} 입력 ({drug.SingleDose}/{drug.DailyFrequency}/{drug.TotalDays})");
-                }
-
-                // 2026-12-11 약사님: 처방전에 없는 크라목신이 표에 들어간 사례. 넣은 뒤 표를 다시 읽어
-                // 우리가 넣지 않은 약 줄이 있으면 처방내용적용(F5)을 누르지 않고 약사님께 알린다.
-                if (entered > 0)
-                {
-                    string? extra = FindUnexpectedGridRows(rxGrid, enteredCodes);
-                    if (extra is not null)
-                    {
-                        result.Warnings.Add($"처방전에 없는 약이 처방전내역 표에 있습니다: {extra} — 처방내용적용(F5)은 누르지 않았습니다. 표를 확인하고 그 줄을 지운 뒤 직접 적용해 주세요.");
-                        Win32InputHelper.ShowTopMostWarningPopupAsync("RxScanner · 처방전에 없는 약",
-                            $"처방전내역 표에 처방전에 없는 약이 있습니다.\n{extra}\n\n그 줄을 지우고 처방내용적용(F5)을 직접 눌러 주세요.");
-                        result.Success = false;
-                        return result;
-                    }
                 }
 
                 if (entered > 0)
@@ -1987,57 +1969,6 @@ public sealed class UPharmAutomator : IPharmacyAutomator
             if (IsFocusInside(rxGrid) && !FocusInDiseaseBox()) return true;
         }
         return false;
-    }
-
-    /// <summary>
-    /// 처방전내역 표의 줄을 읽어, 우리가 넣은 코드가 아닌 9자리 청구코드가 든 줄(또는 넣은 것보다 많은 약 줄)이 있으면 그 설명, 없으면 null.
-    /// 표를 읽지 못하면 null(멈추지 않음).
-    /// </summary>
-    private static string? FindUnexpectedGridRows(AutomationElement rxGrid, List<string> enteredCodes)
-    {
-        try
-        {
-            var expected = new HashSet<string>(enteredCodes.Select(c => c.Trim().ToUpperInvariant()));
-            bool allHira = enteredCodes.All(c => System.Text.RegularExpressions.Regex.IsMatch(c.Trim(), @"^\d{9}$"));
-            var codeRx = new System.Text.RegularExpressions.Regex(@"(?<![0-9A-Za-z])\d{9}(?![0-9A-Za-z])");
-            var rowCodes = new List<(string Code, string Text)>();
-            var rows = rxGrid.FindAll(TreeScope.Children, Condition.TrueCondition).Cast<AutomationElement>()
-                .Where(e => (e.Current.Name ?? string.Empty).StartsWith("Row", StringComparison.OrdinalIgnoreCase) &&
-                            !(e.Current.Name ?? string.Empty).Contains("Top", StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            foreach (var row in rows)
-            {
-                var parts = new List<string>();
-                foreach (AutomationElement cell in row.FindAll(TreeScope.Children, Condition.TrueCondition))
-                {
-                    try
-                    {
-                        string v = string.Empty;
-                        if (cell.TryGetCurrentPattern(ValuePattern.Pattern, out var vp)) v = ((ValuePattern)vp).Current.Value ?? string.Empty;
-                        if (string.IsNullOrWhiteSpace(v)) continue;
-                        parts.Add(v.Trim());
-                    }
-                    catch { }
-                }
-                if (parts.Count == 0) continue;
-                string text = string.Join(" ", parts);
-                string? code = parts.FirstOrDefault(p => expected.Contains(p.ToUpperInvariant()))
-                               ?? parts.Select(p => codeRx.Match(p)).FirstOrDefault(m => m.Success)?.Value;
-                if (code is null) continue; // 약 줄이 아님(빈 줄 등)
-                rowCodes.Add((code, text.Length > 60 ? text[..60] + "…" : text));
-            }
-            if (rowCodes.Count == 0) return null;
-
-            if (allHira)
-            {
-                var odd = rowCodes.Where(r => !expected.Contains(r.Code.ToUpperInvariant())).ToList();
-                if (odd.Count > 0) return string.Join(" / ", odd.Select(r => r.Text));
-            }
-            if (rowCodes.Count > enteredCodes.Count)
-                return $"약 줄 {rowCodes.Count}개(넣은 약 {enteredCodes.Count}개): " + string.Join(" / ", rowCodes.Select(r => r.Text));
-        }
-        catch { }
-        return null;
     }
 
     /// <summary>표 rowIndex번째 줄 청구코드 칸 화면 좌표. 첫 줄은 표 위치로, 다음 줄은 UIA 줄 위치로 찾는다.</summary>
