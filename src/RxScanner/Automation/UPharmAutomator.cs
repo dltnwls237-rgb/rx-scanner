@@ -193,6 +193,25 @@ public sealed class UPharmAutomator : IPharmacyAutomator
             rx.PatientName = chosenName;
             result.ExecutedSteps.Add("환자 이름은 약사님이 확인 창에 직접 입력");
         }
+
+        // 2026-12-11 크라목신 '투여횟수 50' 사례: 숫자가 이상한 약은 유팜에 넣기 전에 약사님께 보여 주고 고치게 한다.
+        var oddDrugs = rx.Drugs.Where(d => d.HasValidInputCode && DoseCheckDialog.SuspiciousReason(d) is not null).ToList();
+        if (oddDrugs.Count > 0)
+        {
+            var before = oddDrugs.Select(d => (d.SingleDose, d.DailyFrequency, d.TotalDays)).ToList();
+            if (!await DoseCheckDialog.AskAsync(oddDrugs))
+            {
+                result.Warnings.Add("약사님이 투약 숫자 확인 창에서 [자동 입력 멈춤]을 눌러 멈췄습니다.");
+                result.Success = false;
+                return result;
+            }
+            for (int i = 0; i < oddDrugs.Count; i++)
+            {
+                var d = oddDrugs[i];
+                bool changed = before[i] != (d.SingleDose, d.DailyFrequency, d.TotalDays);
+                result.ExecutedSteps.Add($"{d.LineIndex}번 약 투약 숫자 확인 창: {(changed ? "약사님이 고침" : "그대로 둠")} ({d.SingleDose}/{d.DailyFrequency}/{d.TotalDays})");
+            }
+        }
         Win32InputHelper.FocusWindow(window);
         await Task.Delay(150, ct);
         bool nameConfirmed = true;
@@ -618,6 +637,18 @@ public sealed class UPharmAutomator : IPharmacyAutomator
                     if (!Win32InputHelper.IsSameProcessForeground(window) || !IsFocusInside(rxGrid)) { result.Warnings.Add($"{drug.LineIndex}번 약품 입력 중 커서가 처방전내역 표를 벗어나 안전하게 멈췄습니다. 이 약부터 직접 확인해 주세요."); break; }
                     Win32InputHelper.SendVirtualKey(Win32InputHelper.VK_RETURN);
                     await Task.Delay(220, ct);
+
+                    // 유팜이 '범위를 벗어났습니다' 같은 알림을 띄웠으면 다음 키가 그 창으로 들어가지 않게 멈춘다(창은 약사님이 확인).
+                    string? rowAlert = FindUpharmAlertText();
+                    if (rowAlert is not null)
+                    {
+                        string oneLine = System.Text.RegularExpressions.Regex.Replace(rowAlert, @"\s+", " ").Trim();
+                        if (oneLine.Length > 120) oneLine = oneLine[..120] + "…";
+                        result.Warnings.Add($"{drug.LineIndex}번 약품 입력 뒤 유팜 알림이 떠서 멈췄습니다: \"{oneLine}\" — 숫자를 확인하고 나머지 약은 직접 입력해 주세요.");
+                        entered++;
+                        result.Success = false;
+                        return result;
+                    }
 
                     entered++;
                 }
@@ -1062,6 +1093,24 @@ public sealed class UPharmAutomator : IPharmacyAutomator
         }
 
         return true;
+    }
+
+    /// <summary>유팜 알림 창("U pharm System")이 떠 있으면 그 글, 없으면 null.</summary>
+    private static string? FindUpharmAlertText()
+    {
+        try
+        {
+            var alert = Win32InputHelper.ListVisibleTopLevelWindows().FirstOrDefault(w =>
+                (w.Title.Equals("Upharm System", StringComparison.OrdinalIgnoreCase) ||
+                 w.Title.Equals("U pharm System", StringComparison.OrdinalIgnoreCase)) &&
+                w.ProcessName.Contains("Upharm", StringComparison.OrdinalIgnoreCase));
+            if (alert is null) return null;
+            var el = AutomationElement.FromHandle(alert.Handle);
+            string body = Win32InputHelper.ReadChildWindowsTextFast(el);
+            if (string.IsNullOrWhiteSpace(body)) body = ReadDialogBodyText(el);
+            return string.IsNullOrWhiteSpace(body) ? "(알림 내용을 읽지 못함)" : body;
+        }
+        catch { return null; }
     }
 
     /// <summary>처방조제 화면 왼쪽 '주민번호' 앞 칸의 숫자(칸은 있는데 비었으면 빈 글자, 칸을 못 찾으면 null).</summary>

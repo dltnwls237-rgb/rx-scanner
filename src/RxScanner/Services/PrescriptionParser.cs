@@ -187,6 +187,15 @@ public sealed partial class PrescriptionParser
                     drug.TotalDays = await ReadNumericCellAsync(
                         cropSourcePng, preprocessor, ocr, tableMeta.DaysCenterX, numCy, colHalfW, rowHalfH, ct);
                 }
+
+                // 1일 투여횟수가 7 이상(예: 크라목신 '50', 2026-12-11)이면 잘못 읽었을 가능성이 커서 그 칸만 크게 다시 읽는다.
+                if (int.TryParse(drug.DailyFrequency, out int freqNow) && freqNow > 6)
+                {
+                    string again = await ReadNumericCellAsync(
+                        cropSourcePng, preprocessor, ocr, tableMeta.FreqCenterX, numCy, colHalfW, rowHalfH, ct);
+                    if (int.TryParse(again, out int freqAgain) && freqAgain is >= 1 and <= 6)
+                        drug.DailyFrequency = again;
+                }
             }
         }
 
@@ -1425,6 +1434,8 @@ public sealed partial class PrescriptionParser
                     data.Warnings.Add($"{d.LineIndex}번 약품의 보험/등록 코드가 누락되었습니다. (코드 입력 후 [마스터등록] 가능)");
                 if (string.IsNullOrEmpty(d.SingleDose) || string.IsNullOrEmpty(d.DailyFrequency) || string.IsNullOrEmpty(d.TotalDays))
                     data.Warnings.Add($"{d.LineIndex}번 약품({d.InsuranceCode})의 투약량/횟수/일수를 확인해 주세요.");
+                else if (int.TryParse(d.DailyFrequency, out int f) && f > 6)
+                    data.Warnings.Add($"{d.LineIndex}번 약품({d.InsuranceCode})의 1일 투여횟수가 {f}회로 읽혔습니다. 처방전과 비교해 주세요.");
             }
         }
     }
