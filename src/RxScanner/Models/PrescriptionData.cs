@@ -129,6 +129,19 @@ public sealed class PrescriptionDrugItem
     /// 약국·유팜 자체 코드. 영문·숫자 4~16자에 숫자 2개 이상(예: A06906591),
     /// 또는 가운데에 '-'가 든 3~16자 코드(예: 비급여 자체 코드 A-CL, 2026-12-11 약사님).
     /// </summary>
+    /// <summary>
+    /// 교부번호로 쓸 만한지: 숫자 1~6자리, 그리고 요양기관기호의 일부가 아님
+    /// (2026-12-11 교부번호 4001 대신 기관기호 39309819 앞자리 39309가 들어간 사례).
+    /// </summary>
+    public static bool IsPlausibleIssueNumber(string? issueNo, string? clinicCode)
+    {
+        if (string.IsNullOrWhiteSpace(issueNo)) return false;
+        string n = issueNo.Trim();
+        if (n.Length > 6 || !n.All(char.IsDigit)) return false;
+        if (!string.IsNullOrEmpty(clinicCode) && n.Length >= 4 && clinicCode.Contains(n, StringComparison.Ordinal)) return false;
+        return true;
+    }
+
     public static bool IsValidCustomPharmacyCode(string? code)
     {
         if (string.IsNullOrWhiteSpace(code)) return false;

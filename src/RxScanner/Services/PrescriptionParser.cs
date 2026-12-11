@@ -40,6 +40,7 @@ public sealed partial class PrescriptionParser
 
         // 3. Issue date & serial number (교부번호)
         (data.IssueDate, data.IssueNumber) = ParseIssueInfo(layout, fullText);
+        if (!PrescriptionDrugItem.IsPlausibleIssueNumber(data.IssueNumber, data.ClinicCode)) data.IssueNumber = string.Empty;
 
         // 4. Patient info (성명, 주민등록번호)
         ParsePatientInfo(layout, imgW, imgH, data);
@@ -129,7 +130,7 @@ public sealed partial class PrescriptionParser
                 if (fallbackLayout is null) continue;
                 var (stdDate, stdNo) = ParseIssueInfo(fallbackLayout, fallbackLayout.FullText);
                 if (string.IsNullOrEmpty(data.IssueDate) && !string.IsNullOrEmpty(stdDate)) data.IssueDate = stdDate;
-                if (string.IsNullOrEmpty(data.IssueNumber) && !string.IsNullOrEmpty(stdNo)) data.IssueNumber = stdNo;
+                if (string.IsNullOrEmpty(data.IssueNumber) && PrescriptionDrugItem.IsPlausibleIssueNumber(stdNo, data.ClinicCode)) data.IssueNumber = stdNo;
             }
         }
         var allWords = workingLayout.Lines.SelectMany(l => l.Words).ToList();

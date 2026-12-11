@@ -20,6 +20,8 @@ public static class Win32InputHelper
     public const ushort VK_CONTROL = 0x11;
     public const ushort VK_END = 0x23;
     public const ushort VK_HOME = 0x24;
+    public const ushort VK_LEFT = 0x25;
+    public const ushort VK_RIGHT = 0x27;
     public const ushort VK_UP = 0x26;
     public const ushort VK_DOWN = 0x28;
     public const ushort VK_INSERT = 0x2D;

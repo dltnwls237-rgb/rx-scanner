@@ -281,9 +281,22 @@ public sealed class UPharmAutomator : IPharmacyAutomator
         }
 
         // =========================================================================
+        // STEP 1.8: 교부일자 (2026-12-11 약사님: 처방전은 12-10인데 유팜에는 오늘 날짜 그대로였음)
+        // =========================================================================
+        await SetIssueDateAsync(window, rx, result, ct);
+
+        // =========================================================================
         // STEP 2: Issue Number (txt교부번호) — HWND direct focus, ZERO mouse click!
         // =========================================================================
-        if (!string.IsNullOrEmpty(rx.IssueNumber))
+        if (!string.IsNullOrEmpty(rx.IssueNumber) && !PrescriptionDrugItem.IsPlausibleIssueNumber(rx.IssueNumber, rx.ClinicCode))
+        {
+            result.Warnings.Add($"읽은 교부번호({rx.IssueNumber})가 교부번호 같지 않아(자리 수가 많거나 요양기관기호와 겹침) 넣지 않았습니다. 교부번호는 직접 입력해 주세요.");
+        }
+        else if (string.IsNullOrEmpty(rx.IssueNumber))
+        {
+            result.Warnings.Add("처방전에서 교부번호를 읽지 못했습니다. 교부번호는 직접 입력해 주세요.");
+        }
+        else
         {
             var issueEdit = GetEditsByParent("txt교부번호").FirstOrDefault();
             if (issueEdit is not null)
@@ -1093,6 +1106,53 @@ public sealed class UPharmAutomator : IPharmacyAutomator
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// 처방조제 화면의 교부일자(교부번호(G) 오른쪽 날짜 칸)를 처방전 날짜로 바꾼다.
+    /// 날짜 칸을 확실히 찾고(날짜 선택 컨트롤), 넣은 뒤 다시 읽어 맞는지 확인한다. 안 맞으면 약사님께 알린다.
+    /// </summary>
+    private static async Task SetIssueDateAsync(AutomationElement window, PrescriptionData rx, AutomationResult result, CancellationToken ct)
+    {
+        if (!DateTime.TryParseExact(rx.IssueDate, "yyyy-MM-dd", null, System.Globalization.DateTimeStyles.None, out var date))
+        {
+            result.Warnings.Add("처방전에서 교부일자를 읽지 못해 유팜 날짜(오늘)를 그대로 두었습니다. 교부일자를 확인해 주세요.");
+            return;
+        }
+        if (date > DateTime.Today || date < DateTime.Today.AddDays(-30))
+        {
+            result.Warnings.Add($"읽은 교부일자({date:yyyy-MM-dd})가 이상해 넣지 않았습니다. 교부일자를 확인해 주세요.");
+            return;
+        }
+
+        var (hwnd, _, cls) = Win32InputHelper.FindControlRightOfLabelFast(window, "교부번호", maxVertDelta: 16, maxHorizDist: 60, preferLeftHalf: true);
+        if (hwnd == IntPtr.Zero || !cls.Contains("DateTimePick", StringComparison.OrdinalIgnoreCase))
+        {
+            result.Warnings.Add($"유팜 교부일자 칸을 찾지 못했습니다. 교부일자를 {date:yyyy-MM-dd}로 직접 바꿔 주세요.");
+            return;
+        }
+
+        bool Matches()
+        {
+            string digits = new string(Win32InputHelper.GetCrossProcessText(hwnd).Where(char.IsDigit).ToArray());
+            return digits == $"{date:yyyy}{date:MM}{date:dd}" || digits == $"{date:yyyy}{date.Month}{date.Day}";
+        }
+
+        if (Matches()) { result.ExecutedSteps.Add($"교부일자 {date:yyyy-MM-dd} (유팜과 같음)"); return; }
+
+        try { AutomationElement.FromHandle(hwnd).SetFocus(); } catch { }
+        await Task.Delay(120, ct);
+        // 연·월·일 칸 중 맨 앞(연도)으로 간 뒤 차례로 입력
+        for (int i = 0; i < 3; i++) Win32InputHelper.SendVirtualKey(Win32InputHelper.VK_LEFT);
+        Win32InputHelper.SendAsciiDigitsAsVirtualKeys($"{date:yyyy}");
+        Win32InputHelper.SendVirtualKey(Win32InputHelper.VK_RIGHT);
+        Win32InputHelper.SendAsciiDigitsAsVirtualKeys($"{date:MM}");
+        Win32InputHelper.SendVirtualKey(Win32InputHelper.VK_RIGHT);
+        Win32InputHelper.SendAsciiDigitsAsVirtualKeys($"{date:dd}");
+        await Task.Delay(200, ct);
+
+        if (Matches()) result.ExecutedSteps.Add($"교부일자를 {date:yyyy-MM-dd}로 입력");
+        else result.Warnings.Add($"교부일자를 {date:yyyy-MM-dd}로 바꾸지 못했습니다(지금: {Win32InputHelper.GetCrossProcessText(hwnd)}). 직접 바꿔 주세요.");
     }
 
     /// <summary>유팜 알림 창("U pharm System")이 떠 있으면 그 글, 없으면 null.</summary>
