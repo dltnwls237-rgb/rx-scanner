@@ -108,7 +108,7 @@ public sealed class DrugMasterService
             if (codeCol >= cols.Count || nameCol >= cols.Count) continue;
 
             string rawCode = cols[codeCol].Trim().Trim('"');
-            string code = NormalizeMasterCode(rawCode);
+            string code = NormalizeAnyCode(rawCode);
             if (string.IsNullOrEmpty(code)) continue;
 
             string name = cols[nameCol].Trim().Trim('"');
@@ -186,7 +186,7 @@ public sealed class DrugMasterService
     public DrugMasterUpsertResult UpsertDrugToMasterCsv(string? drugName, string? code)
     {
         string cleanName = StripNonReimbursedTag(drugName ?? string.Empty).Trim();
-        string cleanCode = NormalizeMasterCode(code ?? string.Empty);
+        string cleanCode = NormalizeAnyCode(code ?? string.Empty);
 
         if (cleanName.Length < 2)
         {
@@ -194,7 +194,7 @@ public sealed class DrugMasterService
         }
         if (string.IsNullOrEmpty(cleanCode))
         {
-            return new DrugMasterUpsertResult(false, "유효한 보험/유팜 코드를 입력해 주세요. (예: A06906591, 645900370, 자체 코드 A-CL — 영문·숫자와 가운데 '-'만)", cleanName, (code ?? string.Empty).Trim(), string.Empty, LoadedCount, LastLoadInfo);
+            return new DrugMasterUpsertResult(false, "등록할 코드를 입력해 주세요.", cleanName, (code ?? string.Empty).Trim(), string.Empty, LoadedCount, LastLoadInfo);
         }
 
         lock (_csvWriteLock)
@@ -238,7 +238,7 @@ public sealed class DrugMasterService
 
                     if (!nameMatch) continue;
 
-                    string existingCode = codeCol < cols.Count ? NormalizeMasterCode(cols[codeCol]) : string.Empty;
+                    string existingCode = codeCol < cols.Count ? NormalizeAnyCode(cols[codeCol]) : string.Empty;
                     if (string.IsNullOrEmpty(existingCode))
                     {
                         exactEmptyRowIdx = i;
@@ -320,7 +320,7 @@ public sealed class DrugMasterService
     public DrugMasterUpsertResult RemoveDrugFromMasterCsv(string? drugName, string? code)
     {
         string cleanName = StripNonReimbursedTag(drugName ?? string.Empty).Trim();
-        string cleanCode = NormalizeMasterCode(code ?? string.Empty);
+        string cleanCode = NormalizeAnyCode(code ?? string.Empty);
 
         lock (_csvWriteLock)
         {
@@ -346,7 +346,7 @@ public sealed class DrugMasterService
                     if (nameCol >= cols.Count || codeCol >= cols.Count) continue;
 
                     string rowName = cols[nameCol].Trim().Trim('"');
-                    string rowCode = NormalizeMasterCode(cols[codeCol]);
+                    string rowCode = NormalizeAnyCode(cols[codeCol]);
                     if (!rowName.Equals(cleanName, StringComparison.OrdinalIgnoreCase)) continue;
                     if (!string.IsNullOrEmpty(cleanCode) && !rowCode.Equals(cleanCode, StringComparison.OrdinalIgnoreCase)) continue;
 
@@ -402,7 +402,7 @@ public sealed class DrugMasterService
     public double NameSimilarityToCode(string insuranceCode, string ocrDrugName)
     {
         if (string.IsNullOrWhiteSpace(insuranceCode)) return -1;
-        if (!_byCode.TryGetValue(NormalizeMasterCode(insuranceCode), out var entry)) return -1;
+        if (!_byCode.TryGetValue(NormalizeAnyCode(insuranceCode), out var entry)) return -1;
         string ocrHangul = NormalizeHangulCore(ocrDrugName ?? string.Empty);
         if (ocrHangul.Length == 0) return 0;
         return ComputeNameSimilarity(ocrHangul, entry.NormalizedHangulName,
@@ -689,6 +689,21 @@ public sealed class DrugMasterService
         }
 
         return codeCol >= 0 && nameCol >= 0;
+    }
+
+    /// <summary>
+    /// 약사님이 직접 넣는 코드(마스터등록·CSV 읽기): 무엇이든 받는다(2026-12-11 약사님 "뭘 써도 다 입력 가능").
+    /// 빈 값, 30자 넘는 값, 엑셀이 숫자를 망가뜨린 모양(8.8E+12)만 거른다.
+    /// 처방전 글자 읽기 결과는 여전히 NormalizeMasterCode(엄격)로 본다 — 잘못 읽은 글자가 코드로 들어가지 않게.
+    /// </summary>
+    private static string NormalizeAnyCode(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        string c = raw.Trim().Trim('"').Trim();
+        if (c.Length == 0 || c.Length > 30) return string.Empty;
+        if (c.Any(char.IsControl)) return string.Empty;
+        if (Regex.IsMatch(c, @"^\d+(\.\d+)?[Ee]\+\d+$")) return string.Empty;
+        return c.ToUpperInvariant();
     }
 
     private static string NormalizeMasterCode(string raw)

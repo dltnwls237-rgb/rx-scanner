@@ -70,13 +70,10 @@
     });
   }
 
+  // 약사님이 넣는 코드는 무엇이든 받음 (2026-12-11 약사님). 빈 칸과 30자 넘는 것만 막음.
   function isValidDrugCode(raw) {
     const v = String(raw || '').trim();
-    // 약국 자체 코드 A-CL처럼 가운데 '-'가 든 코드도 허용 (2026-12-11 약사님)
-    if (/^[A-Za-z0-9]+(-[A-Za-z0-9]+)+$/.test(v)) return v.length >= 3 && v.length <= 16;
-    if (!/^[A-Za-z0-9]{4,16}$/.test(v)) return false;
-    const digits = (v.match(/\d/g) || []).length;
-    return digits >= 2;
+    return v.length > 0 && v.length <= 30;
   }
 
   async function registerDrugInMaster(drugName, code) {
@@ -888,7 +885,7 @@
     tr.dataset.customMapped = isCustom ? 'true' : 'false';
 
     tr.innerHTML = `
-      <td class="code-cell"><input type="text" maxlength="16" class="d-code ${valid ? 'code-valid' : 'code-invalid'}" value="${escapeAttr(rawCode)}" placeholder="코드 입력" /></td>
+      <td class="code-cell"><input type="text" maxlength="30" class="d-code ${valid ? 'code-valid' : 'code-invalid'}" value="${escapeAttr(rawCode)}" placeholder="코드 입력" /></td>
       <td><input type="text" class="d-name" value="${escapeAttr(drug.masterDrugName || drug.drugName || '')}" /></td>
       <td><input type="text" class="d-dose" value="${escapeAttr(drug.singleDose || '')}" /></td>
       <td><input type="text" class="d-freq" value="${escapeAttr(drug.dailyFrequency || '')}" /></td>
