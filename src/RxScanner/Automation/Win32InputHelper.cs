@@ -847,6 +847,39 @@ public static class Win32InputHelper
         public IntPtr dwExtraInfo;
     }
 
+    /// <summary>같은 프로그램(pid)의 보이는 맨 위 창 중 클래스 이름에 classKeyword가 든 창(예: 날짜 칸의 달력 SysMonthCal32). 없으면 0.</summary>
+    public static IntPtr FindVisibleTopLevelByClass(string classKeyword, uint processId)
+    {
+        IntPtr found = IntPtr.Zero;
+        var sb = new System.Text.StringBuilder(64);
+        EnumWindows((hWnd, _) =>
+        {
+            try
+            {
+                if (!IsWindowVisible(hWnd)) return true;
+                GetWindowThreadProcessId(hWnd, out uint pid);
+                if (processId != 0 && pid != processId) return true;
+                sb.Clear();
+                if (GetClassName(hWnd, sb, sb.Capacity) > 0 &&
+                    sb.ToString().Contains(classKeyword, StringComparison.OrdinalIgnoreCase))
+                {
+                    found = hWnd;
+                    return false;
+                }
+            }
+            catch { }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    /// <summary>창 핸들의 프로그램 번호(pid).</summary>
+    public static uint GetProcessIdOf(IntPtr hwnd)
+    {
+        GetWindowThreadProcessId(hwnd, out uint pid);
+        return pid;
+    }
+
     public sealed record TopWindowInfo(IntPtr Handle, uint ProcessId, string ProcessName, string Title);
 
     /// <summary>

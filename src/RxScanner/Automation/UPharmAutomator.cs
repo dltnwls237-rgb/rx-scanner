@@ -1094,10 +1094,10 @@ public sealed class UPharmAutomator : IPharmacyAutomator
             return;
         }
 
-        var (hwnd, _, cls) = Win32InputHelper.FindControlRightOfLabelFast(window, "교부번호", maxVertDelta: 16, maxHorizDist: 60, preferLeftHalf: true);
+        var (hwnd, rect, cls) = Win32InputHelper.FindControlRightOfLabelFast(window, "교부번호", maxVertDelta: 16, maxHorizDist: 60, preferLeftHalf: true);
         if (hwnd == IntPtr.Zero || !cls.Contains("DateTimePick", StringComparison.OrdinalIgnoreCase))
         {
-            result.Warnings.Add($"유팜 교부일자 칸을 찾지 못했습니다. 교부일자를 {date:yyyy-MM-dd}로 직접 바꿔 주세요.");
+            result.Warnings.Add($"유팜 교부일자 칸을 찾지 못했습니다({(hwnd == IntPtr.Zero ? "없음" : cls)}). 교부일자를 {date:yyyy-MM-dd}로 직접 바꿔 주세요.");
             return;
         }
 
@@ -1109,16 +1109,34 @@ public sealed class UPharmAutomator : IPharmacyAutomator
 
         if (Matches()) { result.ExecutedSteps.Add($"교부일자 {date:yyyy-MM-dd} (유팜과 같음)"); return; }
 
-        try { AutomationElement.FromHandle(hwnd).SetFocus(); } catch { }
-        await Task.Delay(120, ct);
-        // 연·월·일 칸 중 맨 앞(연도)으로 간 뒤 차례로 입력
-        for (int i = 0; i < 3; i++) Win32InputHelper.SendVirtualKey(Win32InputHelper.VK_LEFT);
-        Win32InputHelper.SendAsciiDigitsAsVirtualKeys($"{date:yyyy}");
-        Win32InputHelper.SendVirtualKey(Win32InputHelper.VK_RIGHT);
-        Win32InputHelper.SendAsciiDigitsAsVirtualKeys($"{date:MM}");
-        Win32InputHelper.SendVirtualKey(Win32InputHelper.VK_RIGHT);
-        Win32InputHelper.SendAsciiDigitsAsVirtualKeys($"{date:dd}");
-        await Task.Delay(200, ct);
+        // 약사님 방법(2026-12-11 영상): 날짜 칸 오른쪽 달력 단추를 눌러 달력을 펼친 뒤 날짜를 고른다.
+        // 달력은 오늘에 맞춰 열리므로 왼쪽 화살표를 (오늘 - 교부일) 번 눌러 하루씩 앞으로 간 뒤 엔터로 고른다.
+        if (rect.Width < 40)
+        {
+            result.Warnings.Add($"유팜 교부일자 칸 위치를 몰라 넣지 못했습니다. 교부일자를 {date:yyyy-MM-dd}로 직접 바꿔 주세요.");
+            return;
+        }
+        uint pid = Win32InputHelper.GetProcessIdOf(hwnd);
+        Win32InputHelper.ClickScreenPoint(rect.Right - 12, rect.Top + rect.Height / 2);
+        IntPtr cal = IntPtr.Zero;
+        for (int i = 0; i < 10 && cal == IntPtr.Zero; i++)
+        {
+            await Task.Delay(100, ct);
+            cal = Win32InputHelper.FindVisibleTopLevelByClass("MonthCal", pid);
+        }
+        if (cal == IntPtr.Zero)
+        {
+            result.Warnings.Add($"교부일자 달력이 열리지 않아 넣지 못했습니다. 교부일자를 {date:yyyy-MM-dd}로 직접 바꿔 주세요.");
+            return;
+        }
+        int back = (DateTime.Today - date).Days;
+        for (int i = 0; i < back; i++)
+        {
+            Win32InputHelper.SendVirtualKey(Win32InputHelper.VK_LEFT);
+            await Task.Delay(30, ct);
+        }
+        Win32InputHelper.SendVirtualKey(Win32InputHelper.VK_RETURN);
+        await Task.Delay(250, ct);
 
         if (Matches()) result.ExecutedSteps.Add($"교부일자를 {date:yyyy-MM-dd}로 입력");
         else result.Warnings.Add($"교부일자를 {date:yyyy-MM-dd}로 바꾸지 못했습니다(지금: {Win32InputHelper.GetCrossProcessText(hwnd)}). 직접 바꿔 주세요.");
