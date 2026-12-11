@@ -188,15 +188,6 @@ public sealed partial class PrescriptionParser
                     drug.TotalDays = await ReadNumericCellAsync(
                         cropSourcePng, preprocessor, ocr, tableMeta.DaysCenterX, numCy, colHalfW, rowHalfH, ct);
                 }
-
-                // 1일 투여횟수가 7 이상(예: 크라목신 '50', 2026-12-11)이면 잘못 읽었을 가능성이 커서 그 칸만 크게 다시 읽는다.
-                if (int.TryParse(drug.DailyFrequency, out int freqNow) && freqNow > 6)
-                {
-                    string again = await ReadNumericCellAsync(
-                        cropSourcePng, preprocessor, ocr, tableMeta.FreqCenterX, numCy, colHalfW, rowHalfH, ct);
-                    if (int.TryParse(again, out int freqAgain) && freqAgain is >= 1 and <= 6)
-                        drug.DailyFrequency = again;
-                }
             }
         }
 
@@ -1435,8 +1426,6 @@ public sealed partial class PrescriptionParser
                     data.Warnings.Add($"{d.LineIndex}번 약품의 보험/등록 코드가 누락되었습니다. (코드 입력 후 [마스터등록] 가능)");
                 if (string.IsNullOrEmpty(d.SingleDose) || string.IsNullOrEmpty(d.DailyFrequency) || string.IsNullOrEmpty(d.TotalDays))
                     data.Warnings.Add($"{d.LineIndex}번 약품({d.InsuranceCode})의 투약량/횟수/일수를 확인해 주세요.");
-                else if (int.TryParse(d.DailyFrequency, out int f) && f > 6)
-                    data.Warnings.Add($"{d.LineIndex}번 약품({d.InsuranceCode})의 1일 투여횟수가 {f}회로 읽혔습니다. 처방전과 비교해 주세요.");
             }
         }
     }
@@ -1557,13 +1546,15 @@ public sealed partial class PrescriptionParser
     [GeneratedRegex(@"요양\s*기관\s*기호\s*[:：]?\s*([0-9OolI]{8})")]
     private static partial Regex ClinicCodeRegex();
 
-    [GeneratedRegex(@"(?<y>20\d{2})\s*년\s*(?<m>\d{1,2})\s*월\s*(?<d>\d{1,2})\s*일[\s\-—–~]*제?\s*(?<no>\d{2,8})\s*호?")]
+    // 일과 번호 사이의 긴 줄(—)을 OCR이 'ㅡ', '一', '_' 등으로 읽어도 되게: 같은 줄 안의 숫자 아닌 글자 6개까지 허용(줄은 못 넘음).
+    // 번호 앞자리 0을 영어 O로 읽는 경우도 받는다(뒤에서 숫자로 바꿈). 2026-12-11 '제 04001 호'를 못 읽고 기관기호 일부(39309)가 들어간 사례.
+    [GeneratedRegex(@"(?<y>20\d{2})\s*년\s*(?<m>\d{1,2})\s*월\s*(?<d>\d{1,2})\s*일[^\d\r\nOo]{0,6}?(?<no>[0-9Oo][0-9OoIl]{1,7})(?![0-9])\s*호?")]
     private static partial Regex IssueDateAndNoRegex();
 
     [GeneratedRegex(@"(?<y>20\d{2})\s*[^\d\r\n]{1,3}\s*(?<m>1[0-2]|0?[1-9])\s*[^\d\r\n]{1,3}\s*(?<d>3[01]|[12]\d|0?[1-9])\s*일?(?!\d)")]
     private static partial Regex DateOnlyRegex();
 
-    [GeneratedRegex(@"제\s*(\d{3,8})\s*호")]
+    [GeneratedRegex(@"제\s*([0-9Oo][0-9OoIl]{2,7})\s*호")]
     private static partial Regex IssueSerialOnlyRegex();
 
     [GeneratedRegex(@"(?<!\d)(\d{6})\s*[-–—~]\s*([1-8]\d{6})(?!\d)")]
