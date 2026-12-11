@@ -125,18 +125,25 @@ public sealed class PrescriptionDrugItem
         return hasDigit;
     }
 
+    /// <summary>
+    /// 약국·유팜 자체 코드. 영문·숫자 4~16자에 숫자 2개 이상(예: A06906591),
+    /// 또는 가운데에 '-'가 든 3~16자 코드(예: 비급여 자체 코드 A-CL, 2026-12-11 약사님).
+    /// </summary>
     public static bool IsValidCustomPharmacyCode(string? code)
     {
         if (string.IsNullOrWhiteSpace(code)) return false;
         string c = code.Trim();
-        if (c.Length < 4 || c.Length > 16) return false;
-        int digits = 0;
+        if (c.Length < 3 || c.Length > 16) return false;
+        if (c[0] == '-' || c[^1] == '-') return false;
+        int digits = 0, hyphens = 0;
         foreach (char ch in c)
         {
             if (ch is >= '0' and <= '9') { digits++; continue; }
             if (ch is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z')) continue;
+            if (ch == '-') { hyphens++; continue; }
             return false;
         }
-        return digits >= 2;
+        if (hyphens > 0) return true;
+        return c.Length >= 4 && digits >= 2;
     }
 }

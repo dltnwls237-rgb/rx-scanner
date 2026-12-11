@@ -72,6 +72,8 @@
 
   function isValidDrugCode(raw) {
     const v = String(raw || '').trim();
+    // 약국 자체 코드 A-CL처럼 가운데 '-'가 든 코드도 허용 (2026-12-11 약사님)
+    if (/^[A-Za-z0-9]+(-[A-Za-z0-9]+)+$/.test(v)) return v.length >= 3 && v.length <= 16;
     if (!/^[A-Za-z0-9]{4,16}$/.test(v)) return false;
     const digits = (v.match(/\d/g) || []).length;
     return digits >= 2;

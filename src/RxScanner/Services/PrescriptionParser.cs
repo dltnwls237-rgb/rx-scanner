@@ -153,7 +153,7 @@ public sealed partial class PrescriptionParser
                 double numCy = cy + tableMeta.NumRowOffsetY;
 
                 // Zoomed 3x re-OCR for any row whose 9-digit insurance code was blurry on a smartphone photo
-                if (!drug.IsInsuranceCodeValid && tableMeta.CodeColLeftX > 0 && tableMeta.CodeColRightX > tableMeta.CodeColLeftX)
+                if (!drug.IsInsuranceCodeValid && !PrescriptionDrugItem.IsValidCustomPharmacyCode(drug.InsuranceCode) && tableMeta.CodeColLeftX > 0 && tableMeta.CodeColRightX > tableMeta.CodeColLeftX)
                 {
                     string refinedCode = await ReadInsuranceCodeCellAsync(
                         cropSourcePng, preprocessor, ocr,
@@ -1385,6 +1385,16 @@ public sealed partial class PrescriptionParser
                     }
                 }
             }
+        }
+
+        // Case 3: 약국·유팜 자체 코드가 앞에 적힌 줄 (예: "A-CL [비급여]크레오신티 외용액 1% 30", 2026-12-11 약사님)
+        // 대문자·숫자에 가운데 '-'가 든 코드, 또는 대문자 1~2글자 + 숫자 5~10자리(A06906591). 뒤에는 한글이나 [비급여]가 와야 함.
+        var custom = Regex.Match(text, @"^\s*([A-Z0-9]{1,8}(?:-[A-Z0-9]{1,8})+|[A-Z]{1,2}\d{5,10})(?=\s|\[|\(|[가-힣])");
+        if (custom.Success && PrescriptionDrugItem.IsValidCustomPharmacyCode(custom.Groups[1].Value))
+        {
+            string rest = text[(custom.Index + custom.Length)..].Trim(' ', '-', '/', ':');
+            if (Regex.IsMatch(rest, "[가-힣]"))
+                return (custom.Groups[1].Value, Regex.Replace(rest, @"\s+", " ").Trim());
         }
 
         return (string.Empty, text);

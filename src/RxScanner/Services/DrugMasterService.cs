@@ -194,7 +194,7 @@ public sealed class DrugMasterService
         }
         if (string.IsNullOrEmpty(cleanCode))
         {
-            return new DrugMasterUpsertResult(false, "유효한 보험/유팜 코드를 입력해 주세요. (영문·숫자 4~16자, 숫자 2자리 이상 포함 예: A06906591)", cleanName, (code ?? string.Empty).Trim(), string.Empty, LoadedCount, LastLoadInfo);
+            return new DrugMasterUpsertResult(false, "유효한 보험/유팜 코드를 입력해 주세요. (예: A06906591, 645900370, 자체 코드 A-CL — 영문·숫자와 가운데 '-'만)", cleanName, (code ?? string.Empty).Trim(), string.Empty, LoadedCount, LastLoadInfo);
         }
 
         lock (_csvWriteLock)
@@ -702,21 +702,9 @@ public sealed class DrugMasterService
         // Standard 9-digit HIRA EDI code (e.g. 649505120)
         if (c.Length == 9 && c.All(char.IsDigit)) return c;
 
-        // Alphanumeric HIRA / pharmacy drug code (e.g. A06906591, E01230451, or custom U Pharm code 4-16 chars with >=2 digits)
-        if (c.Length >= 4 && c.Length <= 16)
-        {
-            int digits = 0;
-            bool allAsciiAlnum = true;
-            foreach (char ch in c)
-            {
-                if (ch is >= '0' and <= '9') { digits++; continue; }
-                if (ch is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z')) continue;
-                allAsciiAlnum = false;
-                break;
-            }
-            if (allAsciiAlnum && digits >= 2)
-                return c.ToUpperInvariant();
-        }
+        // Alphanumeric HIRA / pharmacy drug code (e.g. A06906591, E01230451, custom U Pharm code, or hyphen code like A-CL)
+        if (RxScanner.Models.PrescriptionDrugItem.IsValidCustomPharmacyCode(c))
+            return c.ToUpperInvariant();
 
         return string.Empty;
     }

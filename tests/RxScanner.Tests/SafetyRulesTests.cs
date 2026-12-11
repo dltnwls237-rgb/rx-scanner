@@ -110,4 +110,17 @@ public class NameRefinerTests
     {
         Assert.Equal(expected, NameRefiner.PickCorrection(current, kordoc, person));
     }
+
+    [Theory]
+    [InlineData("A-CL", true)]        // 약국 자체 비급여 코드 (2026-12-11 약사님)
+    [InlineData("A06906591", true)]
+    [InlineData("AB-12", true)]
+    [InlineData("ABCD", false)]       // 숫자도 '-'도 없는 영문은 코드 아님
+    [InlineData("-ACL", false)]
+    [InlineData("A CL", false)]
+    [InlineData("A1", false)]
+    public void CustomPharmacyCode_AcceptsHyphenCodes(string code, bool expected)
+    {
+        Assert.Equal(expected, RxScanner.Models.PrescriptionDrugItem.IsValidCustomPharmacyCode(code));
+    }
 }
