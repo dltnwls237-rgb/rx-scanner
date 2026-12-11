@@ -847,6 +847,43 @@ public static class Win32InputHelper
         public IntPtr dwExtraInfo;
     }
 
+    /// <summary>
+    /// rootWindow 안의 보이는 날짜 칸(DateTimePicker) 중 기준 칸(anchor, 예: 교부번호 '제' 칸)과 같은 줄에 있고 그 왼쪽에 있는 것.
+    /// 날짜 칸은 폭이 넓어(약 300px 이상) '라벨 오른쪽 칸 찾기'로는 못 찾는다. 없으면 0.
+    /// </summary>
+    public static (IntPtr Hwnd, RECT Rect, string ClassName) FindDateTimePickerLeftOf(AutomationElement rootWindow, RECT anchor)
+    {
+        var best = (Hwnd: IntPtr.Zero, Rect: default(RECT), ClassName: string.Empty);
+        try
+        {
+            var parentHwnd = new IntPtr(rootWindow.Current.NativeWindowHandle);
+            if (parentHwnd == IntPtr.Zero) return best;
+            int anchorCy = anchor.Top + anchor.Height / 2;
+            int bestGap = int.MaxValue;
+            var sb = new System.Text.StringBuilder(128);
+            EnumChildWindows(parentHwnd, (child, _) =>
+            {
+                try
+                {
+                    if (!IsWindowVisible(child) || !IsWindowEnabled(child)) return true;
+                    sb.Clear();
+                    if (GetClassName(child, sb, sb.Capacity) <= 0) return true;
+                    string cls = sb.ToString();
+                    if (!cls.Contains("DateTimePick", StringComparison.OrdinalIgnoreCase)) return true;
+                    if (!GetWindowRect(child, out var r) || r.Width < 60 || r.Height < 10) return true;
+                    if (Math.Abs((r.Top + r.Height / 2) - anchorCy) > 16) return true;
+                    if (r.Right > anchor.Left + 8) return true;
+                    int gap = anchor.Left - r.Right;
+                    if (gap < bestGap) { bestGap = gap; best = (child, r, cls); }
+                }
+                catch { }
+                return true;
+            }, IntPtr.Zero);
+        }
+        catch { }
+        return best;
+    }
+
     /// <summary>같은 프로그램(pid)의 보이는 맨 위 창 중 클래스 이름에 classKeyword가 든 창(예: 날짜 칸의 달력 SysMonthCal32). 없으면 0.</summary>
     public static IntPtr FindVisibleTopLevelByClass(string classKeyword, uint processId)
     {

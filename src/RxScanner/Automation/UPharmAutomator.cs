@@ -264,7 +264,7 @@ public sealed class UPharmAutomator : IPharmacyAutomator
         // =========================================================================
         // STEP 1.8: 교부일자 (2026-12-11 약사님: 처방전은 12-10인데 유팜에는 오늘 날짜 그대로였음)
         // =========================================================================
-        await SetIssueDateAsync(window, rx, result, ct);
+        await SetIssueDateAsync(window, GetEditsByParent("txt교부번호").FirstOrDefault(), rx, result, ct);
 
         // =========================================================================
         // STEP 2: Issue Number (txt교부번호) — HWND direct focus, ZERO mouse click!
@@ -1081,7 +1081,7 @@ public sealed class UPharmAutomator : IPharmacyAutomator
     /// 처방조제 화면의 교부일자(교부번호(G) 오른쪽 날짜 칸)를 처방전 날짜로 바꾼다.
     /// 날짜 칸을 확실히 찾고(날짜 선택 컨트롤), 넣은 뒤 다시 읽어 맞는지 확인한다. 안 맞으면 약사님께 알린다.
     /// </summary>
-    private static async Task SetIssueDateAsync(AutomationElement window, PrescriptionData rx, AutomationResult result, CancellationToken ct)
+    private static async Task SetIssueDateAsync(AutomationElement window, AutomationElement? issueEdit, PrescriptionData rx, AutomationResult result, CancellationToken ct)
     {
         if (!DateTime.TryParseExact(rx.IssueDate, "yyyy-MM-dd", null, System.Globalization.DateTimeStyles.None, out var date))
         {
@@ -1094,10 +1094,16 @@ public sealed class UPharmAutomator : IPharmacyAutomator
             return;
         }
 
-        var (hwnd, rect, cls) = Win32InputHelper.FindControlRightOfLabelFast(window, "교부번호", maxVertDelta: 16, maxHorizDist: 60, preferLeftHalf: true);
-        if (hwnd == IntPtr.Zero || !cls.Contains("DateTimePick", StringComparison.OrdinalIgnoreCase))
+        // 날짜 칸은 '제' 칸(txt교부번호) 바로 왼쪽, 같은 줄에 있는 넓은 날짜 선택 칸이다(2026-12-11: 폭이 넓어 예전 방식으로는 못 찾고 넘어갔음).
+        if (issueEdit is null || !Win32InputHelper.TryGetNativeWindowRect(issueEdit, out var issueRect))
         {
-            result.Warnings.Add($"유팜 교부일자 칸을 찾지 못했습니다({(hwnd == IntPtr.Zero ? "없음" : cls)}). 교부일자를 {date:yyyy-MM-dd}로 직접 바꿔 주세요.");
+            result.Warnings.Add($"유팜 교부번호 칸을 못 찾아 교부일자도 넣지 못했습니다. 교부일자를 {date:yyyy-MM-dd}로 직접 바꿔 주세요.");
+            return;
+        }
+        var (hwnd, rect, _) = Win32InputHelper.FindDateTimePickerLeftOf(window, issueRect);
+        if (hwnd == IntPtr.Zero)
+        {
+            result.Warnings.Add($"유팜 교부일자 칸을 찾지 못했습니다. 교부일자를 {date:yyyy-MM-dd}로 직접 바꿔 주세요.");
             return;
         }
 
