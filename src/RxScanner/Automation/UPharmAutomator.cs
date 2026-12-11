@@ -208,7 +208,7 @@ public sealed class UPharmAutomator : IPharmacyAutomator
                 if (oc.Success)
                 {
                     result.ExecutedSteps.Add($"환자 성명 조회 실행 (pnl이름 + Enter, {oc.Method})");
-                    bool continueAfterPatient = await HandlePostPatientSearchPopupsAsync(rx, delay, result, ct);
+                    bool continueAfterPatient = await HandlePostPatientSearchPopupsAsync(window, rx, delay, result, ct);
                     if (!continueAfterPatient)
                     {
                         result.Success = false;
@@ -764,18 +764,32 @@ public sealed class UPharmAutomator : IPharmacyAutomator
         }
 
         // CASE 3: Clinic code exists, but the doctor on the prescription is NOT in the list -> ASK POPUP FIRST!
-        bool addDoctor = Win32InputHelper.AskTopMostYesNoPopup(
-            "RxScanner — 미등록 진료의 확인",
-            $"요양기관기호({rx.ClinicCode})는 등록되어 있으나,\n" +
-            $"처방전의 진료의({rx.DoctorName} / 면허번호 {rx.DoctorLicenseNumber})가 목록에 없습니다.\n\n" +
-            $"새 진료의를 추가하시겠습니까?\n" +
-            $"[예] '진료의추가' 자동 진행\n" +
-            $"[아니오] 추가하지 않고 중단 (유팜에서 직접 선택)");
-
-        if (!addDoctor)
+        // 2026-12-11 약사님 요청: 창에서 진료의 이름·면허번호를 직접 입력·수정할 수 있게.
+        var docAnswer = await DoctorConfirmDialog.AskAsync(rx.ClinicCode, rx.DoctorName, rx.DoctorLicenseNumber);
+        if (docAnswer is null)
         {
             result.Warnings.Add($"요양기관({rx.ClinicCode})의 미등록 진료의({rx.DoctorName}) — 약사님 선택으로 중단했습니다.");
             return new ClinicPopupOutcome(false, null);
+        }
+        if (docAnswer.Value.Name != rx.DoctorName || docAnswer.Value.License != rx.DoctorLicenseNumber)
+        {
+            rx.DoctorName = docAnswer.Value.Name;
+            rx.DoctorLicenseNumber = docAnswer.Value.License;
+            result.ExecutedSteps.Add("진료의 이름·면허번호는 약사님이 확인 창에 직접 입력");
+        }
+        Win32InputHelper.FocusWindow(searchWin);
+        await Task.Delay(150, ct);
+
+        // 약사님이 넣은 진료의가 이미 목록에 있으면(예: 처방전에서 이름을 못 읽은 경우) 새로 추가하지 않고 그 줄을 고른다.
+        var typedDoc = matchedRows.FirstOrDefault(r => r.RowText.Contains(rx.DoctorLicenseNumber, StringComparison.OrdinalIgnoreCase));
+        if (typedDoc.Row is null)
+            typedDoc = matchedRows.FirstOrDefault(r => r.RowText.Contains(rx.DoctorName, StringComparison.OrdinalIgnoreCase));
+        if (typedDoc.Row is not null)
+        {
+            SelectRowAndConfirm(searchWin, typedDoc.Row);
+            await Task.Delay(350, ct);
+            result.ExecutedSteps.Add($"약사님이 입력한 진료의가 이미 목록에 있어 그 진료의를 선택");
+            return new ClinicPopupOutcome(true, null);
         }
 
         // Select the clinic row first so "진료의추가" adds the doctor under this clinic!
@@ -926,6 +940,7 @@ public sealed class UPharmAutomator : IPharmacyAutomator
     }
 
     private static async Task<bool> HandlePostPatientSearchPopupsAsync(
+        AutomationElement mainWindow,
         PrescriptionData rx,
         int delay,
         AutomationResult result,
@@ -1002,7 +1017,66 @@ public sealed class UPharmAutomator : IPharmacyAutomator
             await Task.Delay(80, ct);
         }
 
+        // 2026-12-11 약사님: 새 환자 이름의 앞 두 글자가 기존 고객과 같으면(예: 새 환자 '류영' / 기존 '류영희')
+        // 이름 칸 아래 목록만 뜨고 엔터를 쳐도 고객검색(고객등록)으로 가지 않는다.
+        // 이때는 오른쪽 바의 [고객등록]을 눌러 같은 흐름(이름 → 주민번호 → 수신자조회 아이콘 → 저장)으로 등록한다.
+        if (searchWin is null && rx.RrnFront.Length == 6)
+        {
+            string? loadedFront = ReadMainRrnFront(mainWindow);
+            if (loadedFront is null)
+            {
+                // 주민번호 칸을 못 찾으면 이미 등록된 환자를 중복 등록할 위험이 있어 아무것도 하지 않는다.
+                result.ExecutedSteps.Add("처방조제 화면 주민번호 칸을 읽지 못해 신규 등록 여부 확인은 건너뜀");
+            }
+            else if (loadedFront != rx.RrnFront)
+            {
+                if (rx.RrnBack.Length != 7)
+                {
+                    result.Warnings.Add("유팜에서 이 환자를 찾지 못했는데 처방전에 주민번호 13자리가 없어 자동 등록하지 않았습니다. 유팜에서 직접 확인해 주세요.");
+                    return false;
+                }
+                result.ExecutedSteps.Add(loadedFront.Length == 0
+                    ? "이름 조회로 환자가 올라오지 않음(앞 글자가 같은 기존 고객 목록만 뜸) → 오른쪽 [고객등록]으로 신규 등록"
+                    : "이름 조회로 다른 고객이 올라옴(주민번호 다름) → 오른쪽 [고객등록]으로 신규 등록");
+
+                bool registered = await RunCustomerRegistrationWorkflowAsync(mainWindow, rx, delay, result, ct);
+                if (!registered) return false;
+
+                // 등록 뒤 처방조제 화면에 이 환자가 올라왔는지 확인
+                string after = string.Empty;
+                for (int i = 0; i < 20; i++)
+                {
+                    var o = await DismissOptionalDialogsAsync(result, rx.PatientName, ct);
+                    if (o.StopForPharmacist) return false;
+                    after = ReadMainRrnFront(mainWindow) ?? string.Empty;
+                    if (after == rx.RrnFront) break;
+                    await Task.Delay(100, ct);
+                }
+                if (after != rx.RrnFront)
+                {
+                    result.Warnings.Add("고객등록은 했지만 처방조제 화면에 이 환자가 올라온 것을 확인하지 못해 멈췄습니다. 유팜에서 환자를 고른 뒤 나머지를 입력해 주세요.");
+                    return false;
+                }
+                result.ExecutedSteps.Add("신규 등록한 환자가 처방조제 화면에 올라온 것 확인");
+            }
+        }
+
         return true;
+    }
+
+    /// <summary>처방조제 화면 왼쪽 '주민번호' 앞 칸의 숫자(칸은 있는데 비었으면 빈 글자, 칸을 못 찾으면 null).</summary>
+    private static string? ReadMainRrnFront(AutomationElement mainWindow)
+    {
+        try
+        {
+            var (hwnd, _, _) = Win32InputHelper.FindControlRightOfLabelFast(
+                mainWindow, "주민번호", maxVertDelta: 16, maxHorizDist: 140,
+                excludeLabelKeyword: "보호자", preferLeftHalf: true);
+            if (hwnd == IntPtr.Zero) return null;
+            string digits = new string(Win32InputHelper.GetCrossProcessText(hwnd).Where(char.IsDigit).ToArray());
+            return digits.Length >= 6 ? digits[..6] : string.Empty;
+        }
+        catch { return null; }
     }
 
     private static List<(AutomationElement Row, string RowText)> CollectCustomerSearchNameMatches(
