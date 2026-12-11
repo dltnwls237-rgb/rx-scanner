@@ -382,34 +382,8 @@ public sealed class UPharmAutomator : IPharmacyAutomator
         else if (hasUpharmDoctor && !licenseMatches)
         {
             // Clinic exists, but U Pharm auto-filled a DIFFERENT doctor (different license number!)
-            bool wantAddDoctor = Win32InputHelper.AskTopMostYesNoPopup(
-                "RxScanner — 처방의료인 불일치 확인",
-                $"요양기관기호({rx.ClinicCode})에 등록된 진료의와 처방전 진료의가 다릅니다.\n\n" +
-                $"• 처방전 인식: {rx.DoctorName} (면허번호 {rx.DoctorLicenseNumber})\n" +
-                $"• 유팜 현재값: {upharmDoctorName} (면허번호 {upharmLicenseNo})\n\n" +
-                $"[예] 유팜에 새 진료의 추가 진행\n" +
-                $"[아니오] 유팜 기존 진료의('{upharmDoctorName}') 그대로 유지");
-
-            if (wantAddDoctor)
-            {
-                var clinicEdit = GetEditsByParent("txt기관기호").FirstOrDefault();
-                if (clinicEdit is not null)
-                {
-                    await Win32InputHelper.FillEditControlVerifiedAsync(clinicEdit, rx.ClinicCode, delay, pressEnterAfter: true, ct);
-                    await Task.Delay(450, ct);
-                    var searchPopup = Win32InputHelper.FindWindowByTitleKeywords("처방전 발행기관 검색", "발행기관 검색");
-                    if (searchPopup is not null)
-                    {
-                        await RunAddDoctorInPopupAsync(searchPopup, rx, delay, result, ct);
-                        Win32InputHelper.FocusWindow(window);
-                        await Task.Delay(200, ct);
-                    }
-                }
-            }
-            else
-            {
-                result.Warnings.Add($"처방의료인 불일치 — 약사님 선택으로 유팜 등록 진료의('{upharmDoctorName}') 유지");
-            }
+            // 2026-12-11 약사님: 이름·면허번호가 다르면 묻는 창 없이 넘어가고 약사님이 직접 고친다.
+            result.Warnings.Add($"처방의료인이 다릅니다 — 처방전 {rx.DoctorName}(면허 {rx.DoctorLicenseNumber}) / 유팜 {upharmDoctorName}(면허 {upharmLicenseNo}). 직접 확인해 주세요.");
         }
         else
         {
@@ -668,11 +642,8 @@ public sealed class UPharmAutomator : IPharmacyAutomator
 
         result.Success = result.ExecutedSteps.Count > 1;
 
-        // Show non-blocking top-most warning popup AFTER all U Pharm typing finishes so it never interrupts keystrokes!
-        if (!string.IsNullOrEmpty(doctorMismatchPopupMsg))
-        {
-            Win32InputHelper.ShowTopMostWarningPopupAsync("RxScanner — 처방의료인 확인 필요", doctorMismatchPopupMsg);
-        }
+        // 2026-12-11 약사님: 처방의료인 이름·면허번호가 다를 때 따로 뜨던 확인 창은 없앰(경고 목록에만 남김).
+        _ = doctorMismatchPopupMsg;
 
         return result;
     }
