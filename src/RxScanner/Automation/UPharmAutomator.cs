@@ -360,30 +360,37 @@ public sealed class UPharmAutomator : IPharmacyAutomator
 
         if (hasUpharmDoctor && licenseMatches)
         {
-            if (!string.IsNullOrWhiteSpace(rx.DoctorName) &&
-                !string.Equals(upharmDoctorName.Trim(), rx.DoctorName.Trim(), StringComparison.Ordinal))
-            {
-                // Keep U Pharm's verified doctor name (do NOT overwrite with OCR typo!) and show notice popup after finishing
-                doctorMismatchPopupMsg ??=
-                    $"처방전 인식 의료인명과 유팜 등록 의료인명이 달라 유팜 등록 이름으로 유지했습니다.\n\n" +
-                    $"• 처방전 OCR 인식: {rx.DoctorName}\n" +
-                    $"• 유팜 선택 의료인: {upharmDoctorName}" +
-                    (string.IsNullOrWhiteSpace(upharmLicenseNo) ? "" : $" (면허번호 {upharmLicenseNo})") +
-                    "\n\n조제 전 처방의료인 이름을 한 번 확인해 주세요.";
-
-                result.Warnings.Add($"처방의료인 이중확인: OCR '{rx.DoctorName}' → 유팜 등록 '{upharmDoctorName}' 자동 유지 (확인 팝업 표시)");
-                result.ExecutedSteps.Add($"처방의료인 이중안전장치 작동: 유팜 등록 의료인('{upharmDoctorName}') 유지");
-            }
-            else
-            {
-                result.ExecutedSteps.Add($"처방의료인 일치 확인 완료 ('{upharmDoctorName}')");
-            }
+            // 2026-12-11 약사님: 면허번호가 유팜 값과 같으면 이름이 달라도 그대로 넘어간다.
+            result.ExecutedSteps.Add($"처방의료인 면허번호 일치 — 유팜 등록 진료의('{upharmDoctorName}') 그대로 사용");
         }
         else if (hasUpharmDoctor && !licenseMatches)
         {
-            // Clinic exists, but U Pharm auto-filled a DIFFERENT doctor (different license number!)
-            // 2026-12-11 약사님: 이름·면허번호가 다르면 묻는 창 없이 넘어가고 약사님이 직접 고친다.
-            result.Warnings.Add($"처방의료인이 다릅니다 — 처방전 {rx.DoctorName}(면허 {rx.DoctorLicenseNumber}) / 유팜 {upharmDoctorName}(면허 {upharmLicenseNo}). 직접 확인해 주세요.");
+            // 2026-12-11 약사님: 처방전 면허번호가 유팜에 없을 때만 진료의를 등록한다.
+            // 발행기관 검색 창을 다시 열어, 목록에 그 면허번호가 있으면 고르고 없으면 확인 창(이름·면허번호 직접 수정) → 진료의추가.
+            bool handledDoctor = false;
+            var clinicEdit2 = GetEditsByParent("txt기관기호").FirstOrDefault();
+            if (clinicEdit2 is not null && !string.IsNullOrEmpty(rx.ClinicCode))
+            {
+                await Win32InputHelper.FillEditControlVerifiedAsync(clinicEdit2, rx.ClinicCode, delay, pressEnterAfter: true, ct);
+                await Task.Delay(450, ct);
+                var searchPopup = Win32InputHelper.FindWindowByTitleKeywords("처방전 발행기관 검색", "발행기관 검색");
+                if (searchPopup is not null)
+                {
+                    var handled2 = await HandleClinicSearchPopupAsync(searchPopup, rx, delay, result, ct);
+                    if (!handled2.ContinueAutomation)
+                    {
+                        result.Success = false;
+                        return result;
+                    }
+                    handledDoctor = true;
+                    Win32InputHelper.FocusWindow(window);
+                    await Task.Delay(200, ct);
+                }
+            }
+            if (!handledDoctor)
+            {
+                result.Warnings.Add($"처방전 면허번호({rx.DoctorLicenseNumber})가 유팜 진료의({upharmDoctorName}, 면허 {upharmLicenseNo})와 다르고 발행기관 검색 창이 열리지 않았습니다. 진료의를 직접 확인해 주세요.");
+            }
         }
         else
         {
@@ -734,7 +741,8 @@ public sealed class UPharmAutomator : IPharmacyAutomator
             ? matchedRows.FirstOrDefault(r => r.RowText.Contains(rx.DoctorLicenseNumber, StringComparison.OrdinalIgnoreCase))
             : default;
 
-        if (exactDoc.Row is null && !string.IsNullOrEmpty(rx.DoctorName))
+        // 2026-12-11 약사님: 면허번호로만 맞춘다. 처방전에서 면허번호를 못 읽었을 때만 이름으로 찾는다.
+        if (exactDoc.Row is null && string.IsNullOrEmpty(rx.DoctorLicenseNumber) && !string.IsNullOrEmpty(rx.DoctorName))
         {
             exactDoc = matchedRows.FirstOrDefault(r => r.RowText.Contains(rx.DoctorName, StringComparison.OrdinalIgnoreCase));
         }
@@ -765,8 +773,9 @@ public sealed class UPharmAutomator : IPharmacyAutomator
         await Task.Delay(150, ct);
 
         // 약사님이 넣은 진료의가 이미 목록에 있으면(예: 처방전에서 이름을 못 읽은 경우) 새로 추가하지 않고 그 줄을 고른다.
-        var typedDoc = matchedRows.FirstOrDefault(r => r.RowText.Contains(rx.DoctorLicenseNumber, StringComparison.OrdinalIgnoreCase));
-        if (typedDoc.Row is null)
+        var typedDoc = string.IsNullOrEmpty(rx.DoctorLicenseNumber) ? default
+            : matchedRows.FirstOrDefault(r => r.RowText.Contains(rx.DoctorLicenseNumber, StringComparison.OrdinalIgnoreCase));
+        if (typedDoc.Row is null && string.IsNullOrEmpty(rx.DoctorLicenseNumber) && !string.IsNullOrEmpty(rx.DoctorName))
             typedDoc = matchedRows.FirstOrDefault(r => r.RowText.Contains(rx.DoctorName, StringComparison.OrdinalIgnoreCase));
         if (typedDoc.Row is not null)
         {
