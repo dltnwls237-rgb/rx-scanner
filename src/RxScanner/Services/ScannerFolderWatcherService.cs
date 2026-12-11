@@ -78,6 +78,20 @@ public sealed class ScannerFolderWatcherService : BackgroundService
                 return;
             }
 
+            // 2026-12-11: '다운로드'처럼 이름만 넣으면 프로그램 폴더 안에 같은 이름의 빈 폴더를 만들어 그곳을 감시했다
+            // (스캔 파일을 못 가져감). 전체 경로만 받는다.
+            if (!Path.IsPathRooted(_activeFolder))
+            {
+                _lastError = $"'{_activeFolder}'처럼 이름만 넣으면 찾지 못합니다. 전체 경로를 넣어 주세요. (예: C:\\Users\\이름\\Downloads\\처방전스캔)";
+                return;
+            }
+            // 다운로드·문서·바탕화면 폴더 자체는 다른 파일도 많아서, 그 안의 PDF·사진을 전부 처방전으로 읽고 정리(이동)해 버릴 수 있다.
+            if (IsBusyUserFolder(_activeFolder))
+            {
+                _lastError = "다운로드·문서·바탕화면 폴더 자체는 다른 파일까지 처방전으로 읽고 옮겨 버릴 수 있어 쓸 수 없습니다. 그 안에 '처방전스캔' 같은 새 폴더를 만들어 그 경로를 넣어 주세요.";
+                return;
+            }
+
             // Prevent infinite loop if watch folder is the same as or inside CaptureSaveFolder
             string saveFolder = (s.CaptureSaveFolder ?? string.Empty).Trim();
             if (!string.IsNullOrWhiteSpace(saveFolder))
@@ -379,6 +393,26 @@ public sealed class ScannerFolderWatcherService : BackgroundService
         catch { }
     }
 
+    private static bool IsBusyUserFolder(string folder)
+    {
+        try
+        {
+            string full = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var busy = new[]
+            {
+                home,
+                Path.Combine(home, "Downloads"),
+                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+            };
+            return busy.Where(b => !string.IsNullOrWhiteSpace(b))
+                .Any(b => full.Equals(b.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase));
+        }
+        catch { return false; }
+    }
+
     public static string ResolveWatchFolderShortcut(string raw)
     {
         string clean = (raw ?? string.Empty).Trim().Trim('"');
@@ -388,6 +422,11 @@ public sealed class ScannerFolderWatcherService : BackgroundService
             clean.Equals("Documents", StringComparison.OrdinalIgnoreCase))
         {
             return Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        }
+        if (clean.Equals("다운로드", StringComparison.OrdinalIgnoreCase) ||
+            clean.Equals("Downloads", StringComparison.OrdinalIgnoreCase))
+        {
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
         }
         if (clean.Equals("바탕화면", StringComparison.OrdinalIgnoreCase) ||
             clean.Equals("Desktop", StringComparison.OrdinalIgnoreCase))
