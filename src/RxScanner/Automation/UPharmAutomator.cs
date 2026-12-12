@@ -1742,8 +1742,6 @@ public sealed class UPharmAutomator : IPharmacyAutomator
                 bool hasErrorKeyword = false;
 
                 // 2026-12-12 약사님 '정보적용 누르는 시간 단축': 처음 160ms·그 뒤 80ms마다 보던 것을 30ms마다 본다(최대 기다림은 같음).
-                var nhisSw = Stopwatch.StartNew();
-                bool sawResult = false;
                 for (int poll = 0; poll < 45; poll++)
                 {
                     await Task.Delay(30, ct);
@@ -1773,7 +1771,6 @@ public sealed class UPharmAutomator : IPharmacyAutomator
                         nhisText.Contains("현재일자의 자격정보", StringComparison.OrdinalIgnoreCase) ||
                         nhisText.Contains("IWS10001", StringComparison.OrdinalIgnoreCase))
                     {
-                        sawResult = true;
                         break;
                     }
                 }
@@ -1789,7 +1786,6 @@ public sealed class UPharmAutomator : IPharmacyAutomator
                 }
 
                 // Normal NHIS screen (no mismatch popup/error) -> click 정보적용(A) immediately via <1ms Win32 button rect!
-                long resultMs = nhisSw.ElapsedMilliseconds;
                 Win32InputHelper.FocusWindow(nhisWin);
                 await Task.Delay(15, ct);
 
@@ -1824,7 +1820,7 @@ public sealed class UPharmAutomator : IPharmacyAutomator
                     return new DialogSweepResult(ClosedAny: resumed, StopForPharmacist: !resumed, NhisHandled: resumed);
                 }
 
-                result?.ExecutedSteps.Add($"수진자 자격조회 정상 → [정보적용(A)] 자동 클릭 완료 (조회 결과 {(sawResult ? "확인" : "글자 못 읽음")}까지 {resultMs}ms, 누르고 닫힘까지 {nhisSw.ElapsedMilliseconds}ms)");
+                result?.ExecutedSteps.Add("수진자 자격조회 정상 → [정보적용(A)] 자동 클릭 완료");
                 closedAny = true;
                 nhisHandled = true;
                 continue;
