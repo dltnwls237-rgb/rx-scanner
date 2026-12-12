@@ -163,6 +163,7 @@ builder.Services.AddSingleton<ScanEventHub>();
 builder.Services.AddSingleton<BarcodeProductIndex>();
 builder.Services.AddSingleton<RxMatchService>();
 builder.Services.AddSingleton<BarcodeWatchService>();
+builder.Services.AddSingleton<LabelPrintService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<BarcodeWatchService>());
 builder.Services.AddSingleton<ScanPipelineService>();
 builder.Services.AddSingleton<WiaScannerService>();
@@ -854,6 +855,113 @@ app.MapPost("/api/barcode/check", (BarcodeCheckRequest req, BarcodeWatchService 
     return Results.Ok(new { kind = r.Kind.ToString(), productName = r.ProductName, insuranceCode = r.InsuranceCode, indexCount = index.Count });
 });
 
+// ── 환자 라벨 인쇄 (2026-12-12 약사님 요청): 환자 성함 · 용법 · QR(제품 설명서) ──
+// 환자 이름이 들어가므로 이 PC(loopback)에서만 응답한다.
+app.MapGet("/api/label/draft", (HttpContext ctx, RxMatchService rxMatch, SettingsService settingsSvc, BarcodeProductIndex index, LabelPrintService printer) =>
+{
+    var remote = ctx.Connection.RemoteIpAddress;
+    if (remote is not null && !IPAddress.IsLoopback(remote)) return Results.Forbid();
+
+    var s = settingsSvc.Get();
+    var rx = rxMatch.Latest;
+    var draft = rx is null ? null : LabelDraftBuilder.Build(rx, s, index);
+    return Results.Ok(new
+    {
+        hasPrescription = rx is not null,
+        nameLine = draft?.NameLine ?? string.Empty,
+        usageText = draft?.UsageText ?? string.Empty,
+        qrUrl = draft?.QrUrl,
+        products = draft?.Products ?? [],
+        settings = s.LabelPrint,
+        printers = printer.ListPrinters(),
+        printer = printer.ResolvePrinterName(s.LabelPrint)
+    });
+});
+
+app.MapPost("/api/label/preview", async (HttpContext ctx, LabelRequest req, SettingsService settingsSvc, LabelPrintService printer) =>
+{
+    var remote = ctx.Connection.RemoteIpAddress;
+    if (remote is not null && !IPAddress.IsLoopback(remote)) return Results.Forbid();
+    try
+    {
+        var ls = LabelRequest.Merge(settingsSvc.Get().LabelPrint, req);
+        byte[] png = await printer.RenderPngAsync(new LabelContent(req.NameLine ?? string.Empty, req.UsageText ?? string.Empty, ls.IncludeQr ? req.QrUrl : null), ls);
+        return Results.File(png, "image/png");
+    }
+    catch (Exception ex)
+    {
+        return Results.BadRequest(new { error = $"미리보기를 만들지 못했습니다: {ex.GetType().Name}" });
+    }
+});
+
+app.MapPost("/api/label/print", async (HttpContext ctx, LabelRequest req, SettingsService settingsSvc, LabelPrintService printer) =>
+{
+    var remote = ctx.Connection.RemoteIpAddress;
+    if (remote is not null && !IPAddress.IsLoopback(remote)) return Results.Forbid();
+
+    var s = settingsSvc.Get();
+    s.LabelPrint = LabelRequest.Merge(s.LabelPrint, req);
+    var saved = settingsSvc.Update(s);   // 라벨 크기·글자 크기·QR 넣기·프린터는 다음에도 그대로
+    try
+    {
+        var ls = saved.LabelPrint;
+        var result = await printer.PrintAsync(
+            new LabelContent(req.NameLine ?? string.Empty, req.UsageText ?? string.Empty, ls.IncludeQr ? req.QrUrl : null),
+            ls, Math.Clamp(req.Copies ?? 1, 1, 20));
+        return Results.Ok(new { success = result.Success, message = result.Message });
+    }
+    catch (Exception ex)
+    {
+        return Results.Ok(new { success = false, message = $"인쇄하지 못했습니다: {ex.GetType().Name} - {ex.Message}" });
+    }
+});
+
+// 제품별 용법 DB (약사가 제품마다 정해 둔 용법). local_settings.json에만 저장.
+app.MapGet("/api/product-usage", (SettingsService settingsSvc) =>
+    Results.Ok(new { items = settingsSvc.Get().ProductUsages }));
+
+app.MapPost("/api/product-usage", (HttpContext ctx, ProductUsageRequest req, SettingsService settingsSvc) =>
+{
+    var remote = ctx.Connection.RemoteIpAddress;
+    if (remote is not null && !IPAddress.IsLoopback(remote)) return Results.Forbid();
+
+    string code = (req.Code ?? string.Empty).Trim();
+    string name = (req.ProductName ?? string.Empty).Trim();
+    string usage = (req.Usage ?? string.Empty).Trim();
+    if (usage.Length == 0) return Results.BadRequest(new { error = "용법을 적어 주세요." });
+    if (code.Length == 0 && name.Length == 0) return Results.BadRequest(new { error = "제품 이름이나 보험코드를 적어 주세요." });
+
+    var s = settingsSvc.Get();
+    var existing = s.ProductUsages.FirstOrDefault(u =>
+        code.Length > 0
+            ? string.Equals(u.Code, code, StringComparison.OrdinalIgnoreCase)
+            : string.IsNullOrWhiteSpace(u.Code) && string.Equals(u.ProductName, name, StringComparison.OrdinalIgnoreCase));
+    if (existing is not null)
+    {
+        existing.Usage = usage;
+        if (name.Length > 0) existing.ProductName = name;
+    }
+    else
+    {
+        s.ProductUsages.Add(new ProductUsage { Code = code, ProductName = name, Usage = usage });
+    }
+    return Results.Ok(new { saved = true, items = settingsSvc.Update(s).ProductUsages });
+});
+
+app.MapDelete("/api/product-usage", (HttpContext ctx, string? code, string? productName, SettingsService settingsSvc) =>
+{
+    var remote = ctx.Connection.RemoteIpAddress;
+    if (remote is not null && !IPAddress.IsLoopback(remote)) return Results.Forbid();
+
+    string c = (code ?? string.Empty).Trim();
+    string n = (productName ?? string.Empty).Trim();
+    var s = settingsSvc.Get();
+    s.ProductUsages.RemoveAll(u =>
+        string.Equals((u.Code ?? string.Empty).Trim(), c, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals((u.ProductName ?? string.Empty).Trim(), n, StringComparison.OrdinalIgnoreCase));
+    return Results.Ok(new { deleted = true, items = settingsSvc.Update(s).ProductUsages });
+});
+
 // Inspect live UI Automation controls of U Pharm or PM+20 (privacy-safe: metadata only)
 app.MapGet("/api/inspect/{program}", (string program, WindowInspector inspector) =>
 {
@@ -1070,4 +1178,35 @@ public sealed class ScanEventHub
             _subscribers.TryRemove(id, out _);
         }
     }
+}
+
+public sealed record ProductUsageRequest(string? Code, string? ProductName, string? Usage);
+
+/// <summary>라벨 미리보기·인쇄 요청. 화면에서 약사가 고친 글과 모양을 그대로 받는다.</summary>
+public sealed record LabelRequest(
+    string? NameLine,
+    string? UsageText,
+    string? QrUrl,
+    bool? IncludeQr,
+    double? WidthMm,
+    double? HeightMm,
+    double? MarginMm,
+    double? NameFontPt,
+    double? UsageFontPt,
+    double? QrSizeMm,
+    string? PrinterName,
+    int? Copies)
+{
+    public static LabelPrintSettings Merge(LabelPrintSettings baseSettings, LabelRequest req) => new()
+    {
+        PrinterName = req.PrinterName is null ? baseSettings.PrinterName : req.PrinterName.Trim(),
+        WidthMm = Math.Clamp(req.WidthMm ?? baseSettings.WidthMm, 20, 150),
+        HeightMm = Math.Clamp(req.HeightMm ?? baseSettings.HeightMm, 15, 150),
+        MarginMm = Math.Clamp(req.MarginMm ?? baseSettings.MarginMm, 0, 10),
+        NameFontPt = Math.Clamp(req.NameFontPt ?? baseSettings.NameFontPt, 6, 40),
+        UsageFontPt = Math.Clamp(req.UsageFontPt ?? baseSettings.UsageFontPt, 6, 40),
+        IncludeQr = req.IncludeQr ?? baseSettings.IncludeQr,
+        QrSizeMm = Math.Clamp(req.QrSizeMm ?? baseSettings.QrSizeMm, 8, 40),
+        NameSuffix = baseSettings.NameSuffix
+    };
 }

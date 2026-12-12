@@ -174,6 +174,73 @@
 
         <ul id="automationLog" class="alert-list" style="margin-top:12px;"></ul>
       </div>
+
+      <div class="card" id="labelCard">
+        <h2>
+          <span>환자 라벨 인쇄</span>
+          <button id="labelRefreshBtn" type="button" class="btn-outline btn-sm">방금 처방전으로 다시 채우기</button>
+        </h2>
+        <p id="labelHint" class="muted" style="margin-top:0;">처방전을 인식하면 환자 성함·용법·QR이 자동으로 채워집니다. 아래 글은 인쇄 전에 마음대로 고칠 수 있습니다.</p>
+
+        <div style="display:flex;gap:14px;flex-wrap:wrap;">
+          <div style="flex:1 1 320px;min-width:280px;">
+            <strong>이 처방전의 제품</strong>
+            <span class="muted" style="font-size:0.85rem;">(체크한 제품만 QR에 들어갑니다)</span>
+            <ul id="labelProducts" style="list-style:none;padding:0;margin:6px 0 12px 0;max-height:200px;overflow:auto;border:1px solid #e2e8f0;border-radius:8px;"></ul>
+
+            <div class="field">
+              <label>환자 성함 줄</label>
+              <input id="labelNameLine" type="text" />
+            </div>
+            <div class="field">
+              <label>용법 (줄을 바꾸면 라벨에서도 줄이 바뀝니다)</label>
+              <textarea id="labelUsageText" rows="5" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:8px;font-family:inherit;font-size:1rem;"></textarea>
+            </div>
+            <label class="check-row">
+              <input id="labelIncludeQr" type="checkbox" />
+              <span>QR 넣기 (휴대폰으로 찍으면 약꼭꼭의 제품 설명서로 이동)</span>
+            </label>
+            <div id="labelQrNote" class="muted" style="font-size:0.85rem;"></div>
+          </div>
+
+          <div style="flex:1 1 260px;min-width:240px;">
+            <strong>미리보기</strong>
+            <div style="margin:6px 0;padding:10px;background:#e2e8f0;border-radius:8px;text-align:center;min-height:120px;">
+              <img id="labelPreviewImg" alt="라벨 미리보기" style="max-width:100%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.25);display:none;" />
+              <div id="labelPreviewEmpty" class="muted">아직 미리보기가 없습니다.</div>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;font-size:0.9rem;">
+              <label>성함 글자 크기<input id="labelNameFont" type="number" step="0.5" min="6" max="40" style="width:100%;" /></label>
+              <label>용법 글자 크기<input id="labelUsageFont" type="number" step="0.5" min="6" max="40" style="width:100%;" /></label>
+              <label>라벨 가로(mm)<input id="labelWidth" type="number" step="1" min="20" max="150" style="width:100%;" /></label>
+              <label>라벨 세로(mm)<input id="labelHeight" type="number" step="1" min="15" max="150" style="width:100%;" /></label>
+              <label>QR 크기(mm)<input id="labelQrSize" type="number" step="1" min="8" max="40" style="width:100%;" /></label>
+              <label>여백(mm)<input id="labelMargin" type="number" step="0.5" min="0" max="10" style="width:100%;" /></label>
+            </div>
+            <div class="field" style="margin-top:8px;">
+              <label>프린터</label>
+              <select id="labelPrinter" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:8px;"></select>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;margin-top:8px;">
+              <label style="font-size:0.9rem;">장수 <input id="labelCopies" type="number" min="1" max="20" value="1" style="width:60px;" /></label>
+              <button id="labelPrintBtn" type="button" class="btn-primary" style="flex:1;">🖨 라벨 인쇄</button>
+            </div>
+            <div id="labelPrintResult" class="muted" style="margin-top:6px;font-size:0.9rem;"></div>
+          </div>
+        </div>
+
+        <hr style="margin:14px 0;border:none;border-top:1px solid #e2e8f0;" />
+        <strong>제품별 용법 DB</strong>
+        <p class="muted" style="margin:4px 0 8px 0;font-size:0.9rem;">여기에 넣어 둔 제품이 처방전에 있고 용법이 다른 약과 다르면, 라벨에 [제품 이름] 아래 이 용법을 따로 찍습니다.</p>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <input id="usageDbName" type="text" placeholder="제품 이름" style="flex:2 1 160px;padding:8px;border:1px solid #cbd5e1;border-radius:8px;" />
+          <input id="usageDbCode" type="text" placeholder="보험코드 (없으면 비워 두기)" style="flex:1 1 120px;padding:8px;border:1px solid #cbd5e1;border-radius:8px;" />
+          <input id="usageDbUsage" type="text" placeholder="용법 (예: 1일 1회 자기 전)" style="flex:2 1 180px;padding:8px;border:1px solid #cbd5e1;border-radius:8px;" />
+          <button id="usageDbSaveBtn" type="button" class="btn-outline btn-sm">저장</button>
+        </div>
+        <div id="usageDbMsg" class="muted" style="font-size:0.85rem;margin-top:4px;"></div>
+        <ul id="usageDbList" style="list-style:none;padding:0;margin:8px 0 0 0;"></ul>
+      </div>
     </section>
 
     <!-- Right Column: Scanner Auto-Watch + Settings + UI Inspector -->
@@ -406,5 +473,6 @@
 
   <script src="/app.js?v=13"></script>
   <script src="/barcode-check.js?v=1"></script>
+  <script src="/label-print.js?v=1"></script>
 </body>
 </html>

@@ -17,6 +17,7 @@ public sealed record BarcodeProduct(string Barcode, string InsuranceCode, string
 public sealed class BarcodeProductIndex
 {
     private volatile Dictionary<string, BarcodeProduct> _byBarcode = new(StringComparer.Ordinal);
+    private volatile Dictionary<string, string> _itemSeqByInsuranceCode = new(StringComparer.OrdinalIgnoreCase);
 
     public int Count => _byBarcode.Count;
 
@@ -43,6 +44,7 @@ public sealed class BarcodeProductIndex
         int barcodeCol = -1, repCol = -1, ediCol = -1, nameCol = -1, itemCol = -1, kindCol = -1, cancelCol = -1;
         bool header = false;
         var cancelledCodes = new HashSet<string>(StringComparer.Ordinal);
+        var itemSeqs = new Dictionary<string, (string ItemSeq, bool Cancelled)>(StringComparer.OrdinalIgnoreCase);
 
         foreach (string raw in lines)
         {
@@ -73,6 +75,13 @@ public sealed class BarcodeProductIndex
             bool cancelled = Col(cancelCol).Length > 0;
             var product = new BarcodeProduct(string.Empty, Col(ediCol), name, Col(itemCol), Col(kindCol));
 
+            // 보험코드 → 품목기준코드 (라벨 QR의 제품 설명서 주소에 씀). 취소 안 된 줄 먼저.
+            if (product.InsuranceCode.Length > 0 && product.ItemSeq.Length > 0 &&
+                (!itemSeqs.TryGetValue(product.InsuranceCode, out var seq) || (seq.Cancelled && !cancelled)))
+            {
+                itemSeqs[product.InsuranceCode] = (product.ItemSeq, cancelled);
+            }
+
             foreach (string code in new[] { Col(barcodeCol), Col(repCol) })
             {
                 if (code.Length != 13 || !code.All(char.IsDigit)) continue;
@@ -90,7 +99,15 @@ public sealed class BarcodeProductIndex
         }
 
         _byBarcode = map;
+        _itemSeqByInsuranceCode = itemSeqs.ToDictionary(kv => kv.Key, kv => kv.Value.ItemSeq, StringComparer.OrdinalIgnoreCase);
         return map.Count;
+    }
+
+    /// <summary>보험코드(9자리)로 품목기준코드를 찾는다. 없으면 null.</summary>
+    public string? FindItemSeq(string? insuranceCode)
+    {
+        string code = (insuranceCode ?? string.Empty).Trim();
+        return code.Length > 0 && _itemSeqByInsuranceCode.TryGetValue(code, out string? seq) ? seq : null;
     }
 
     public BarcodeProduct? Find(string? scanned)

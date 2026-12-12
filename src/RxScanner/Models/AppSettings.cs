@@ -117,6 +117,39 @@ public sealed class AppSettings
     /// When a prescription line lacks a 9-digit insurance code, matching MatchKeyword fills MappedCode automatically.
     /// </summary>
     public List<CustomDrugMapping> CustomDrugMappings { get; set; } = [];
+
+    /// <summary>
+    /// 제품별 용법 DB (2026-12-12 약사님 요청, 이 PC의 local_settings.json에만 저장).
+    /// 라벨을 인쇄할 때 처방전에 이 제품이 있고 용법이 다른 약과 다르면 "[제품명]" 아래에 이 용법을 따로 찍는다.
+    /// </summary>
+    public List<ProductUsage> ProductUsages { get; set; } = [];
+
+    /// <summary>환자 라벨 인쇄 설정(프린터·라벨 크기·글자 크기·QR).</summary>
+    public LabelPrintSettings LabelPrint { get; set; } = new();
+}
+
+public sealed class ProductUsage
+{
+    /// <summary>보험코드 9자리나 약국 자체 코드. 비워 두면 이름으로만 맞춘다.</summary>
+    public string Code { get; set; } = string.Empty;
+    public string ProductName { get; set; } = string.Empty;
+    /// <summary>라벨에 찍을 용법 글 (예: "1일 1회 자기 전").</summary>
+    public string Usage { get; set; } = string.Empty;
+}
+
+public sealed class LabelPrintSettings
+{
+    /// <summary>비우면 라벨 프로그램(SmartLabelStudio)에서 고른 프린터, 그것도 없으면 윈도우 기본 프린터.</summary>
+    public string PrinterName { get; set; } = string.Empty;
+    public double WidthMm { get; set; } = 50;
+    public double HeightMm { get; set; } = 30;
+    public double MarginMm { get; set; } = 2;
+    public double NameFontPt { get; set; } = 14;
+    public double UsageFontPt { get; set; } = 11;
+    public bool IncludeQr { get; set; } = true;
+    public double QrSizeMm { get; set; } = 14;
+    /// <summary>환자 이름 뒤에 붙이는 말.</summary>
+    public string NameSuffix { get; set; } = " 님";
 }
 
 public sealed class CustomDrugMapping
