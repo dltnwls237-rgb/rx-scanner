@@ -182,6 +182,15 @@
         </h2>
         <p id="labelHint" class="muted" style="margin-top:0;">처방전을 인식하면 환자 성함·용법·QR이 자동으로 채워집니다. 아래 글은 인쇄 전에 마음대로 고칠 수 있습니다.</p>
 
+        <div style="margin:0 0 12px 0;padding:10px 12px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <strong>최근 30분 처방전</strong>
+            <span class="muted" style="font-size:0.85rem;">이름을 누르면 그 처방전으로 라벨을 채웁니다. 30분이 지나면 자동으로 사라지고 어디에도 남지 않습니다.</span>
+            <button id="recentRxClearBtn" type="button" class="btn-outline btn-sm" style="margin-left:auto;display:none;">목록 지금 비우기</button>
+          </div>
+          <div id="recentRxList" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;"></div>
+        </div>
+
         <div style="display:flex;gap:14px;flex-wrap:wrap;">
           <div style="flex:1 1 320px;min-width:280px;">
             <strong>이 처방전의 제품</strong>
@@ -473,6 +482,6 @@
 
   <script src="/app.js?v=13"></script>
   <script src="/barcode-check.js?v=1"></script>
-  <script src="/label-print.js?v=1"></script>
+  <script src="/label-print.js?v=2"></script>
 </body>
 </html>

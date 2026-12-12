@@ -161,7 +161,7 @@ builder.Services.AddSingleton<IPharmacyAutomator>(sp => sp.GetRequiredService<UP
 builder.Services.AddSingleton<IPharmacyAutomator, PmPlus20Automator>();
 builder.Services.AddSingleton<ScanEventHub>();
 builder.Services.AddSingleton<BarcodeProductIndex>();
-builder.Services.AddSingleton<RxMatchService>();
+builder.Services.AddSingleton(sp => new RxMatchService(sp.GetRequiredService<BarcodeProductIndex>()));
 builder.Services.AddSingleton<BarcodeWatchService>();
 builder.Services.AddSingleton<LabelPrintService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<BarcodeWatchService>());
@@ -857,17 +857,50 @@ app.MapPost("/api/barcode/check", (BarcodeCheckRequest req, BarcodeWatchService 
 
 // ── 환자 라벨 인쇄 (2026-12-12 약사님 요청): 환자 성함 · 용법 · QR(제품 설명서) ──
 // 환자 이름이 들어가므로 이 PC(loopback)에서만 응답한다.
-app.MapGet("/api/label/draft", (HttpContext ctx, RxMatchService rxMatch, SettingsService settingsSvc, BarcodeProductIndex index, LabelPrintService printer) =>
+// 최근 30분 안에 인식한 처방전 목록(환자 이름). 메모리에만 있고 30분이 지나면 스스로 사라진다.
+app.MapGet("/api/recent-rx", (HttpContext ctx, RxMatchService rxMatch) =>
 {
     var remote = ctx.Connection.RemoteIpAddress;
     if (remote is not null && !IPAddress.IsLoopback(remote)) return Results.Forbid();
+    ctx.Response.Headers.CacheControl = "no-store";
+
+    var now = DateTime.UtcNow;
+    return Results.Ok(new
+    {
+        keepMinutes = (int)RxMatchService.KeepFor.TotalMinutes,
+        items = rxMatch.Recent().Select(e => new
+        {
+            id = e.Id,
+            patientName = string.IsNullOrWhiteSpace(e.Rx.PatientName) ? "(이름 못 읽음)" : e.Rx.PatientName.Trim(),
+            time = e.AtUtc.ToLocalTime().ToString("HH:mm"),
+            drugCount = e.Rx.Drugs.Count,
+            minutesLeft = Math.Max(1, (int)Math.Ceiling((e.AtUtc + RxMatchService.KeepFor - now).TotalMinutes))
+        })
+    });
+});
+
+// 목록에서 바로 지우기(id 없으면 전부).
+app.MapDelete("/api/recent-rx", (HttpContext ctx, string? id, RxMatchService rxMatch) =>
+{
+    var remote = ctx.Connection.RemoteIpAddress;
+    if (remote is not null && !IPAddress.IsLoopback(remote)) return Results.Forbid();
+    return Results.Ok(new { removed = rxMatch.Remove(id) });
+});
+
+app.MapGet("/api/label/draft", (HttpContext ctx, string? id, RxMatchService rxMatch, SettingsService settingsSvc, BarcodeProductIndex index, LabelPrintService printer) =>
+{
+    var remote = ctx.Connection.RemoteIpAddress;
+    if (remote is not null && !IPAddress.IsLoopback(remote)) return Results.Forbid();
+    ctx.Response.Headers.CacheControl = "no-store";
 
     var s = settingsSvc.Get();
-    var rx = rxMatch.Latest;
+    // 목록에서 고른 처방전(id). 고르지 않았으면 가장 최근 것. 고른 것이 30분이 지나 사라졌으면 빈 라벨.
+    var rx = string.IsNullOrWhiteSpace(id) ? rxMatch.Latest : rxMatch.Get(id);
     var draft = rx is null ? null : LabelDraftBuilder.Build(rx, s, index);
     return Results.Ok(new
     {
         hasPrescription = rx is not null,
+        id = rx?.ScanId ?? string.Empty,
         nameLine = draft?.NameLine ?? string.Empty,
         usageText = draft?.UsageText ?? string.Empty,
         qrUrl = draft?.QrUrl,

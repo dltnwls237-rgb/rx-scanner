@@ -81,9 +81,54 @@
     previewTimer = setTimeout(preview, 400);
   }
 
-  async function loadDraft(keepLayout) {
+  // ── 최근 30분 처방전 목록 (서버 메모리에만 있음. 이 화면도 따로 저장하지 않는다) ──
+  let selectedId = '';   // 지금 라벨에 채운 처방전
+  let recentIds = [];
+
+  function clearLabel() {
+    selectedId = '';
+    products = [];
+    $('labelNameLine').value = '';
+    $('labelUsageText').value = '';
+    renderProducts();
+    if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
+    $('labelPreviewImg').removeAttribute('src');
+    $('labelPreviewImg').style.display = 'none';
+    $('labelPreviewEmpty').style.display = '';
+    $('labelHint').textContent = '30분이 지나 처방전 목록에서 사라졌습니다. 라벨 내용도 비웠습니다.';
+  }
+
+  function renderRecent(items) {
+    const box = $('recentRxList');
+    $('recentRxClearBtn').style.display = items.length ? '' : 'none';
+    if (!items.length) {
+      box.innerHTML = '<span class="muted" style="font-size:0.9rem;">최근 30분 안에 인식한 처방전이 없습니다.</span>';
+      return;
+    }
+    box.innerHTML = items.map((r) => {
+      const on = r.id === selectedId;
+      return `<button type="button" data-rx="${esc(r.id)}" title="약 ${r.drugCount}종 · ${r.minutesLeft}분 뒤 사라짐"
+        style="padding:6px 12px;border-radius:999px;cursor:pointer;border:1px solid ${on ? '#2563eb' : '#cbd5e1'};background:${on ? '#2563eb' : '#fff'};color:${on ? '#fff' : '#0f172a'};font-weight:${on ? 700 : 500};">
+        ${esc(r.patientName)} <span style="font-size:0.8rem;opacity:0.8;">${esc(r.time)}</span></button>`;
+    }).join('');
+  }
+
+  async function loadRecent() {
     try {
-      const d = await (await fetch('/api/label/draft')).json();
+      const d = await (await fetch('/api/recent-rx', { cache: 'no-store' })).json();
+      const items = d.items || [];
+      recentIds = items.map((r) => r.id);
+      // 라벨에 채워 둔 처방전이 30분이 지나 사라졌으면 라벨 내용도 비운다.
+      if (selectedId && !recentIds.includes(selectedId)) clearLabel();
+      renderRecent(items);
+    } catch { /* 서버가 꺼져 있으면 다음에 */ }
+  }
+
+  async function loadDraft(keepLayout, id) {
+    try {
+      const q = id ? '?id=' + encodeURIComponent(id) : '';
+      const d = await (await fetch('/api/label/draft' + q, { cache: 'no-store' })).json();
+      selectedId = d.id || '';
       products = d.products || [];
       $('labelNameLine').value = d.nameLine || '';
       $('labelUsageText').value = d.usageText || '';
@@ -102,10 +147,11 @@
         if (d.printer && list.includes(d.printer)) sel.value = d.printer;
       }
       $('labelHint').textContent = d.hasPrescription
-        ? '방금 인식한 처방전으로 채웠습니다. 아래 글은 인쇄 전에 마음대로 고칠 수 있습니다.'
+        ? '위 목록에서 고른 처방전으로 채웠습니다. 아래 글은 인쇄 전에 마음대로 고칠 수 있습니다.'
         : '처방전을 인식하면 환자 성함·용법·QR이 자동으로 채워집니다. 직접 적어서 인쇄할 수도 있습니다.';
       renderProducts();
       schedulePreview();
+      loadRecent();
     } catch { /* 서버가 아직 안 켜졌으면 다음에 */ }
   }
 
@@ -156,7 +202,7 @@
       msg.textContent = '저장했습니다.'; msg.style.color = '#047857';
       $('usageDbName').value = ''; $('usageDbCode').value = ''; $('usageDbUsage').value = '';
       renderUsageDb(r.items);
-      loadDraft(true); // 용법 줄을 새 DB로 다시 만든다
+      loadDraft(true, selectedId); // 용법 줄을 새 DB로 다시 만든다
     } catch { msg.textContent = '저장하지 못했습니다.'; msg.style.color = '#b91c1c'; }
   }
 
@@ -178,12 +224,21 @@
     try {
       const r = await (await fetch('/api/product-usage?' + q, { method: 'DELETE' })).json();
       renderUsageDb(r.items);
-      loadDraft(true);
+      loadDraft(true, selectedId);
     } catch { /* 그대로 둠 */ }
   });
   $('usageDbSaveBtn').addEventListener('click', saveUsage);
   $('usageDbUsage').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveUsage(); } });
   $('labelRefreshBtn').addEventListener('click', () => loadDraft(true));
+  $('recentRxList').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-rx]');
+    if (b) loadDraft(true, b.dataset.rx);
+  });
+  $('recentRxClearBtn').addEventListener('click', async () => {
+    try { await fetch('/api/recent-rx', { method: 'DELETE' }); } catch { /* 다음에 */ }
+    loadRecent();
+  });
+  setInterval(loadRecent, 20000); // 30분이 지난 이름은 화면에서도 사라진다
   $('labelPrintBtn').addEventListener('click', print);
   ['labelNameLine', 'labelUsageText', 'labelIncludeQr', 'labelWidth', 'labelHeight', 'labelMargin', 'labelNameFont', 'labelUsageFont', 'labelQrSize']
     .forEach((id) => { $(id).addEventListener('input', schedulePreview); $(id).addEventListener('change', schedulePreview); });
