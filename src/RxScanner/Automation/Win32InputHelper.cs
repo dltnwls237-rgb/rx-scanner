@@ -910,6 +910,13 @@ public static class Win32InputHelper
         return found;
     }
 
+    /// <summary>날짜 선택 칸(DateTimePicker)의 달력이 펼쳐져 있으면 그 달력 창, 아니면 0 (DTM_GETMONTHCAL).</summary>
+    public static IntPtr GetDroppedMonthCal(IntPtr dateTimePickerHwnd)
+    {
+        try { return SendMessage(dateTimePickerHwnd, 0x1008, IntPtr.Zero, IntPtr.Zero); }
+        catch { return IntPtr.Zero; }
+    }
+
     /// <summary>창 핸들의 프로그램 번호(pid).</summary>
     public static uint GetProcessIdOf(IntPtr hwnd)
     {

@@ -1150,7 +1150,10 @@ public sealed class UPharmAutomator : IPharmacyAutomator
         for (int i = 0; i < 10 && cal == IntPtr.Zero; i++)
         {
             await Task.Delay(100, ct);
-            cal = Win32InputHelper.FindVisibleTopLevelByClass("MonthCal", pid);
+            // 달력은 'DropDown'이라는 창 안에 들어 있어 창 이름으로는 못 찾았다(12-12: 달력이 열렸는데 '안 열림'으로 넘어감) → 날짜 칸에 직접 물어본다.
+            cal = Win32InputHelper.GetDroppedMonthCal(hwnd);
+            if (cal == IntPtr.Zero) cal = Win32InputHelper.FindVisibleTopLevelByClass("MonthCal", pid);
+            if (cal == IntPtr.Zero) cal = Win32InputHelper.FindVisibleTopLevelByClass("DropDown", pid);
         }
         if (cal == IntPtr.Zero)
         {
