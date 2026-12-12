@@ -165,6 +165,13 @@
           </tbody>
         </table>
 
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px;padding:10px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;">
+          <strong>제품 바코드 확인</strong>
+          <input id="barcodeCheckInput" type="text" inputmode="numeric" placeholder="약 바코드를 찍거나 숫자를 넣고 Enter" style="flex:1 1 220px;padding:8px;border:1px solid #cbd5e1;border-radius:8px;" />
+          <button id="barcodeCheckBtn" type="button" class="btn-outline btn-sm">확인</button>
+          <span id="barcodeCheckResult" class="muted" style="width:100%;font-size:0.9rem;">리더기로 약 바코드를 찍으면, 이 화면이 앞에 없어도 방금 인식한 처방전과 맞는지 맨 앞 팝업으로 알려 줍니다.</span>
+        </div>
+
         <ul id="automationLog" class="alert-list" style="margin-top:12px;"></ul>
       </div>
     </section>
@@ -398,5 +405,6 @@
   </div>
 
   <script src="/app.js?v=13"></script>
+  <script src="/barcode-check.js?v=1"></script>
 </body>
 </html>

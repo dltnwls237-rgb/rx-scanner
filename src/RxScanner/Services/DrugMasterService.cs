@@ -769,7 +769,7 @@ public sealed class DrugMasterService
         return sb.ToString();
     }
 
-    private static Encoding DetectCsvEncoding(string path)
+    internal static Encoding DetectCsvEncoding(string path)
     {
         byte[] sample = new byte[65536];
         int read;

@@ -22,6 +22,7 @@ public sealed class ScanPipelineService
     private readonly SettingsService _settingsService;
     private readonly IEnumerable<IPharmacyAutomator> _automators;
     private readonly ScanEventHub _hub;
+    private readonly RxMatchService _rxMatch;
     private readonly ILogger<ScanPipelineService> _logger;
     private readonly JsonSerializerOptions _jsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -35,6 +36,7 @@ public sealed class ScanPipelineService
         SettingsService settingsService,
         IEnumerable<IPharmacyAutomator> automators,
         ScanEventHub hub,
+        RxMatchService rxMatch,
         ILogger<ScanPipelineService> logger)
     {
         _preprocessor = preprocessor;
@@ -46,6 +48,7 @@ public sealed class ScanPipelineService
         _settingsService = settingsService;
         _automators = automators;
         _hub = hub;
+        _rxMatch = rxMatch;
         _logger = logger;
     }
 
@@ -190,6 +193,7 @@ public sealed class ScanPipelineService
                            ext.Equals(".tiff", StringComparison.OrdinalIgnoreCase);
         byte[] displaySourceBytes = isPdfOrTiff ? preparedPng : rawBytes;
         _stampService.SetLatestScanImage(displaySourceBytes, rx.ScanId);
+        _rxMatch.SetLatest(rx); // 바코드로 찍은 제품이 이 처방전과 맞는지 확인할 때 씀
 
         // 2. Start archiving original capture (with optional AES-256 encryption) IN PARALLEL
         //    so U Pharm starts typing the patient name immediately.

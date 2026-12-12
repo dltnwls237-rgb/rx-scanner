@@ -160,6 +160,10 @@ builder.Services.AddSingleton<UPharmAutomator>();
 builder.Services.AddSingleton<IPharmacyAutomator>(sp => sp.GetRequiredService<UPharmAutomator>());
 builder.Services.AddSingleton<IPharmacyAutomator, PmPlus20Automator>();
 builder.Services.AddSingleton<ScanEventHub>();
+builder.Services.AddSingleton<BarcodeProductIndex>();
+builder.Services.AddSingleton<RxMatchService>();
+builder.Services.AddSingleton<BarcodeWatchService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<BarcodeWatchService>());
 builder.Services.AddSingleton<ScanPipelineService>();
 builder.Services.AddSingleton<WiaScannerService>();
 builder.Services.AddSingleton<ScannerFolderWatcherService>();
@@ -810,10 +814,12 @@ app.MapPost("/api/automate", async (
     AutomateRequest req,
     SettingsService settingsSvc,
     IEnumerable<IPharmacyAutomator> automators,
+    RxMatchService rxMatch,
     ILoggerFactory loggerFactory,
     CancellationToken ct) =>
 {
     var logger = loggerFactory.CreateLogger("Automation");
+    if (!req.DryRun) rxMatch.SetLatest(req.Prescription); // 화면에서 고친 처방 내용으로 바코드 확인
     var settings = settingsSvc.Get();
     string target = string.IsNullOrWhiteSpace(req.ProgramId) ? settings.TargetProgram : req.ProgramId;
     var automator = automators.FirstOrDefault(a =>
@@ -839,6 +845,13 @@ app.MapPost("/api/automate", async (
             ErrorMessage = $"자동 입력 중 예외 발생: {ex.GetType().Name} - {ex.Message}"
         });
     }
+});
+
+// 바코드로 찍은 제품이 가장 최근 처방전과 맞는지 (화면에서 직접 넣을 때). 결과는 맨 앞 팝업으로도 뜬다.
+app.MapPost("/api/barcode/check", (BarcodeCheckRequest req, BarcodeWatchService watch, BarcodeProductIndex index) =>
+{
+    var r = watch.OnBarcode(req.Barcode ?? string.Empty, "manual");
+    return Results.Ok(new { kind = r.Kind.ToString(), productName = r.ProductName, insuranceCode = r.InsuranceCode, indexCount = index.Count });
 });
 
 // Inspect live UI Automation controls of U Pharm or PM+20 (privacy-safe: metadata only)
@@ -893,8 +906,32 @@ if (Environment.GetEnvironmentVariable("RXSCANNER_OPEN_BROWSER") == "1")
 app.Run();
 return 0;
 
+public sealed record BarcodeCheckRequest(string? Barcode);
+
 public static class BundledDrugMaster
 {
+    /// <summary>"data" 폴더(실행 폴더나 그 위)에 든 가장 새 약가마스터 CSV 경로. 없으면 null.</summary>
+    public static string? FindNewest(string startDir)
+    {
+        try
+        {
+            var dir = new DirectoryInfo(startDir);
+            for (int up = 0; up < 8 && dir is not null; up++, dir = dir.Parent)
+            {
+                string dataDir = Path.Combine(dir.FullName, "data");
+                if (!Directory.Exists(dataDir)) continue;
+                string? newest = Directory.EnumerateFiles(dataDir, "*약가마스터*.csv")
+                    .OrderByDescending(f => Path.GetFileName(f), StringComparer.Ordinal)
+                    .FirstOrDefault();
+                if (newest is not null) return newest;
+            }
+        }
+        catch
+        {
+        }
+        return null;
+    }
+
     /// <summary>
     /// Finds the newest "건강보험심사평가원_약가마스터*.csv" in a "data" folder at or above <paramref name="startDir"/>
     /// and copies it to "&lt;startDir&gt;\local_data\". Returns the copied path, or null when none is bundled.
