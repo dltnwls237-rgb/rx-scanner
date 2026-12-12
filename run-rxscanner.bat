@@ -1,4 +1,10 @@
 @echo off
+rem U Pharm runs as administrator, so RxScanner must too (otherwise Windows blocks typing into it)
+net session >nul 2>&1
+if errorlevel 1 (
+  powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
+  exit /b
+)
 cd /d "%~dp0"
 echo ============================================================
 echo   RxScanner (100%% Offline Local Prescription Scanner)
