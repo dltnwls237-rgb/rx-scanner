@@ -112,6 +112,17 @@ public sealed class UPharmAutomator : IPharmacyAutomator
         result.TargetWindowTitle = window.Current.Name ?? "U Pharm System";
         Win32InputHelper.FocusWindow(window);
         await Task.Delay(35, ct);
+        if (!Win32InputHelper.IsForegroundSameProcess(window))
+        {
+            Win32InputHelper.FocusWindow(window);
+            await Task.Delay(200, ct);
+        }
+        if (!Win32InputHelper.IsForegroundSameProcess(window))
+        {
+            // 유팜이 앞에 없는데 글자를 치면 지금 켜져 있는 다른 창(메신저·브라우저)에 처방 내용이 들어간다 → 아무것도 치지 않고 멈춘다.
+            result.ErrorMessage = "유팜 창을 앞으로 꺼내지 못해 입력을 멈췄습니다. 유팜이 '관리자 권한'으로 켜져 있으면 RxScanner도 관리자 권한으로 켜야 합니다(run-rxscanner.bat 오른쪽 버튼 → 관리자 권한으로 실행).";
+            return result;
+        }
 
         // Reuse cached controls for the same live U Pharm window -> instant (~5ms) on 1st+ prescriptions!
         var winHwnd = new IntPtr(window.Current.NativeWindowHandle);

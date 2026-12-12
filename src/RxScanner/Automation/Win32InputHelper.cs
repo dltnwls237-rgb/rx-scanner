@@ -1154,6 +1154,22 @@ public static class Win32InputHelper
         return results;
     }
 
+    /// <summary>지금 맨 앞 창이 이 창과 같은 프로그램 것인지(글자를 엉뚱한 창에 치지 않으려고 확인).</summary>
+    public static bool IsForegroundSameProcess(AutomationElement window)
+    {
+        try
+        {
+            var hwnd = new IntPtr(window.Current.NativeWindowHandle);
+            var fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero || hwnd == IntPtr.Zero) return false;
+            if (fg == hwnd) return true;
+            GetWindowThreadProcessId(fg, out uint fgPid);
+            GetWindowThreadProcessId(hwnd, out uint pid);
+            return fgPid == pid;
+        }
+        catch { return false; }
+    }
+
     public static int LastCollectVisited;
     public static bool LastCollectBudgetHit;
     public static readonly List<string> LastCollectPruned = new();
