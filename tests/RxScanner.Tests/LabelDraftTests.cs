@@ -1,3 +1,4 @@
+using System.IO;
 using RxScanner.Models;
 using RxScanner.Services;
 using Xunit;
