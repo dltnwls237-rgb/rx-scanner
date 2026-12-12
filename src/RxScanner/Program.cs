@@ -880,6 +880,16 @@ Console.WriteLine("============================================================"
 _ = Task.Run(() => app.Services.GetRequiredService<UPharmAutomator>().WarmUpCache());
 _ = Task.Run(() => app.Services.GetRequiredService<KordocOcrService>().WarmUpAsync());
 
+// 2026-12-12 약사님: 서버가 다 켜진 뒤에 브라우저를 연다(예전엔 bat가 먼저 열어 3초쯤 '연결할 수 없음'이 보였음).
+if (Environment.GetEnvironmentVariable("RXSCANNER_OPEN_BROWSER") == "1")
+{
+    app.Lifetime.ApplicationStarted.Register(() =>
+    {
+        try { Process.Start(new ProcessStartInfo($"http://localhost:{initialSettings.HttpPort}") { UseShellExecute = true }); }
+        catch { }
+    });
+}
+
 app.Run();
 return 0;
 

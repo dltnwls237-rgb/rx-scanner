@@ -11,6 +11,7 @@ echo   Starting local server...
 echo   Dashboard: http://localhost:8080
 echo   (Close this window or press Ctrl+C to stop)
 echo ============================================================
-start "" "http://localhost:8080"
+rem Browser is opened by the program after the server is ready
+set RXSCANNER_OPEN_BROWSER=1
 dotnet run --project src/RxScanner
 pause
