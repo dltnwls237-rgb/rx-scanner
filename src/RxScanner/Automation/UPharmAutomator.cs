@@ -1146,6 +1146,30 @@ public sealed class UPharmAutomator : IPharmacyAutomator
             result.Warnings.Add($"유팜 교부일자 칸 위치를 몰라 넣지 못했습니다. 교부일자를 {date:yyyy-MM-dd}로 직접 바꿔 주세요.");
             return;
         }
+        // 약사님 방법 2(2026-12-12 영상, 더 쉬움): 날짜 칸의 '년' 자리를 누르고 숫자를 친다 → 오른쪽 화살표로 '월', '일' 자리로 넘어가며 친다.
+        // 달이 달라도(오늘 12월, 교부일 11월) 달력을 넘길 필요가 없다.
+        async Task TypeDigitsAsync(string digits)
+        {
+            foreach (char ch in digits)
+            {
+                Win32InputHelper.SendVirtualKey((ushort)(0x30 + (ch - '0')));
+                await Task.Delay(25, ct);
+            }
+        }
+        Win32InputHelper.ClickScreenPoint(rect.Left + 14, rect.Top + rect.Height / 2);
+        await Task.Delay(120, ct);
+        await TypeDigitsAsync($"{date:yyyy}");
+        Win32InputHelper.SendVirtualKey(Win32InputHelper.VK_RIGHT);
+        await Task.Delay(40, ct);
+        await TypeDigitsAsync($"{date:MM}");
+        Win32InputHelper.SendVirtualKey(Win32InputHelper.VK_RIGHT);
+        await Task.Delay(40, ct);
+        await TypeDigitsAsync($"{date:dd}");
+        Win32InputHelper.SendVirtualKey(Win32InputHelper.VK_RIGHT); // 친 숫자를 확정
+        await Task.Delay(200, ct);
+        if (Matches()) { result.ExecutedSteps.Add($"교부일자를 {date:yyyy-MM-dd}로 입력 (날짜 칸에 직접)"); return; }
+
+        // 직접 치기가 안 됐으면 달력으로(약사님 방법 1)
         uint pid = Win32InputHelper.GetProcessIdOf(hwnd);
         Win32InputHelper.ClickScreenPoint(rect.Right - 12, rect.Top + rect.Height / 2);
         IntPtr cal = IntPtr.Zero;
@@ -1162,7 +1186,18 @@ public sealed class UPharmAutomator : IPharmacyAutomator
             result.Warnings.Add($"교부일자 달력이 열리지 않아 넣지 못했습니다. 교부일자를 {date:yyyy-MM-dd}로 직접 바꿔 주세요.");
             return;
         }
-        int back = (DateTime.Today - date).Days;
+        // 달력은 지금 날짜 칸의 날짜에 맞춰 열린다(직접 치다 일부만 바뀌었을 수 있어 칸의 날짜를 다시 읽는다)
+        var shown = DateTime.Today;
+        {
+            string d = new string(Win32InputHelper.GetCrossProcessText(hwnd).Where(char.IsDigit).ToArray());
+            if (d.Length == 8 && DateTime.TryParseExact(d, "yyyyMMdd", null, System.Globalization.DateTimeStyles.None, out var cur)) shown = cur;
+        }
+        int back = (shown - date).Days;
+        for (int i = 0; i < -back && i < 40; i++)
+        {
+            Win32InputHelper.SendVirtualKey(Win32InputHelper.VK_RIGHT);
+            await Task.Delay(30, ct);
+        }
         for (int i = 0; i < back; i++)
         {
             Win32InputHelper.SendVirtualKey(Win32InputHelper.VK_LEFT);
