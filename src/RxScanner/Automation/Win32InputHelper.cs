@@ -1047,8 +1047,12 @@ public static class Win32InputHelper
     /// Collects all native WinForms/WPF controls in ~50-150ms!
     /// </summary>
     public static List<(AutomationElement Element, string AutomationId, string ParentId, ControlType ControlType)>
-        CollectNativeControlsFast(AutomationElement root, int maxNodes = 1500)
+        CollectNativeControlsFast(AutomationElement root, int maxNodes = 6000, bool relaxed = false)
     {
+        // 진단용: 마지막으로 모을 때 본 칸 수, 한도에 걸렸는지, 건너뛴 큰 묶음 이름
+        LastCollectVisited = 0;
+        LastCollectBudgetHit = false;
+        LastCollectPruned.Clear();
         var results = new List<(AutomationElement, string, string, ControlType)>();
         var walker = TreeWalker.ControlViewWalker;
         var stack = new Stack<(AutomationElement Node, string ParentId, int Depth)>();
@@ -1074,8 +1078,18 @@ public static class Win32InputHelper
                 continue;
             }
 
+            bool isWeb = ctrlType == ControlType.Document ||
+                autoId.Equals("RootWebArea", StringComparison.OrdinalIgnoreCase) ||
+                className.Contains("Internet Explorer", StringComparison.OrdinalIgnoreCase) ||
+                className.Contains("Chrome_WidgetWin", StringComparison.OrdinalIgnoreCase) ||
+                className.Contains("Chrome_RenderWidget", StringComparison.OrdinalIgnoreCase) ||
+                className.Contains("Shell Embedding", StringComparison.OrdinalIgnoreCase) ||
+                className.Contains("WebView", StringComparison.OrdinalIgnoreCase);
+            // relaxed: 웹 화면만 건너뛰고 나머지 묶음은 다 들어가 본다(유팜 화면 배치가 바뀐 경우 대비)
+            if (relaxed && isWeb) continue;
+
             // PRUNE irrelevant/heavy subtrees (web browsers, summary panels, right sidebar, payment tables)
-            if (ctrlType == ControlType.Document ||
+            if (!relaxed && (ctrlType == ControlType.Document ||
                 autoId.Equals("RootWebArea", StringComparison.OrdinalIgnoreCase) ||
                 autoId.Equals("pnlMain", StringComparison.OrdinalIgnoreCase) ||
                 autoId.Equals("uc내방내역", StringComparison.OrdinalIgnoreCase) ||
@@ -1089,8 +1103,9 @@ public static class Win32InputHelper
                 className.Contains("Chrome_WidgetWin", StringComparison.OrdinalIgnoreCase) ||
                 className.Contains("Chrome_RenderWidget", StringComparison.OrdinalIgnoreCase) ||
                 className.Contains("Shell Embedding", StringComparison.OrdinalIgnoreCase) ||
-                className.Contains("WebView", StringComparison.OrdinalIgnoreCase))
+                className.Contains("WebView", StringComparison.OrdinalIgnoreCase)))
             {
+                if (!isWeb && !string.IsNullOrEmpty(autoId) && LastCollectPruned.Count < 20) LastCollectPruned.Add(autoId);
                 continue;
             }
 
@@ -1134,7 +1149,51 @@ public static class Win32InputHelper
             catch { }
         }
 
+        LastCollectVisited = visited;
+        LastCollectBudgetHit = stack.Count > 0;
         return results;
+    }
+
+    public static int LastCollectVisited;
+    public static bool LastCollectBudgetHit;
+    public static readonly List<string> LastCollectPruned = new();
+
+    /// <summary>
+    /// 유팜 창이 여러 개 떠 있을 때(공지·유팜톡톡·작은 창 등) 처방조제 화면이 있는 진짜 창을 고른다.
+    /// 예전엔 화면 맨 위에 있는 첫 창을 그냥 골랐다.
+    /// </summary>
+    public static AutomationElement? FindUpharmMainWindow(out string diagnostic, params string[] keywords)
+    {
+        var cands = ListVisibleTopLevelWindows().Where(w => keywords.Any(k =>
+                w.Title.Contains(k, StringComparison.OrdinalIgnoreCase) ||
+                w.ProcessName.Contains(k, StringComparison.OrdinalIgnoreCase))).ToList();
+        var scored = new List<(TopWindowInfo W, long Score, string Note)>();
+        foreach (var w in cands)
+        {
+            long score = 0;
+            if (GetWindowRect(w.Handle, out var r)) score = Math.Max(0, (long)(r.Right - r.Left) * (r.Bottom - r.Top));
+            int hits = 0;
+            try
+            {
+                EnumChildWindows(w.Handle, (h, _) =>
+                {
+                    var sb = new System.Text.StringBuilder(64);
+                    GetWindowText(h, sb, sb.Capacity);
+                    var t = sb.ToString();
+                    if (t.Contains("사용기간") || t.Contains("처방조제") || t.Contains("교부번호") || t.Contains("기관기호")) hits++;
+                    return hits < 4;
+                }, IntPtr.Zero);
+            }
+            catch { }
+            score += hits * 10_000_000_000L;
+            scored.Add((w, score, $"{(w.Title.Length > 30 ? w.Title[..30] : w.Title)}[{w.ProcessName}]({score / 1_000_000}){(hits > 0 ? "*" : "")}"));
+        }
+        diagnostic = $"유팜 창 후보 {scored.Count}개: " + string.Join(" / ", scored.Select(x => x.Note));
+        foreach (var x in scored.OrderByDescending(x => x.Score))
+        {
+            try { return AutomationElement.FromHandle(x.W.Handle); } catch { }
+        }
+        return null;
     }
 
     public sealed record InputFieldOutcome(bool Success, string Method, int LastWin32Error);

@@ -34,7 +34,7 @@ public sealed class UPharmAutomator : IPharmacyAutomator
     {
         try
         {
-            var window = Win32InputHelper.FindWindowByTitleKeywords("U pharm", "UPharm", "유팜", "Upharm2016");
+            var window = Win32InputHelper.FindUpharmMainWindow(out _, "U pharm", "UPharm", "유팜", "Upharm2016");
             if (window is null) return;
             var winHwnd = new IntPtr(window.Current.NativeWindowHandle);
             if (winHwnd == IntPtr.Zero) return;
@@ -56,7 +56,7 @@ public sealed class UPharmAutomator : IPharmacyAutomator
     {
         try
         {
-            var window = Win32InputHelper.FindWindowByTitleKeywords("U pharm", "UPharm", "유팜", "Upharm2016");
+            var window = Win32InputHelper.FindUpharmMainWindow(out _, "U pharm", "UPharm", "유팜", "Upharm2016");
             if (window is null) return;
             Win32InputHelper.FocusWindow(window);
             if (ct.IsCancellationRequested) return;
@@ -102,7 +102,7 @@ public sealed class UPharmAutomator : IPharmacyAutomator
 
         var sw = Stopwatch.StartNew();
         _extraHolidays = settings.ExtraHolidays?.ToList() ?? [];
-        var window = Win32InputHelper.FindWindowByTitleKeywords("U pharm", "UPharm", "유팜", "Upharm2016");
+        var window = Win32InputHelper.FindUpharmMainWindow(out var winDiag, "U pharm", "UPharm", "유팜", "Upharm2016");
         if (window is null)
         {
             result.ErrorMessage = "실행 중인 유팜(U Pharm System) 창을 찾지 못했습니다. 유팜 '처방조제' 화면을 열어주세요.";
@@ -139,7 +139,37 @@ public sealed class UPharmAutomator : IPharmacyAutomator
             }
         }
 
-        result.ExecutedSteps.Add($"유팜 컨트롤 준비 완료 ({controls.Count}개, {sw.ElapsedMilliseconds}ms{(cacheHit ? ", 캐시 즉시사용" : "")})");
+        // 환자 이름 칸이 안 보이면 건너뛰던 묶음까지 다 들어가 다시 모은다(유팜 화면 배치가 바뀐 경우)
+        static bool HasNameBox(List<(AutomationElement Element, string AutomationId, string ParentId, ControlType ControlType)> list) =>
+            list.Any(c => c.ParentId.Equals("pnl이름", StringComparison.OrdinalIgnoreCase) || c.AutomationId.Equals("pnl이름", StringComparison.OrdinalIgnoreCase));
+        string collectDiag = cacheHit ? "" :
+            $"본 칸 {Win32InputHelper.LastCollectVisited}개{(Win32InputHelper.LastCollectBudgetHit ? ", 한도 걸림" : "")}";
+        if (!HasNameBox(controls))
+        {
+            var pruned = string.Join(",", Win32InputHelper.LastCollectPruned);
+            var relaxed = Win32InputHelper.CollectNativeControlsFast(window, 12000, relaxed: true);
+            result.ExecutedSteps.Add($"[진단] 이름 칸 없음 → 전체 다시 찾기: {controls.Count}개 → {relaxed.Count}개 (본 칸 {Win32InputHelper.LastCollectVisited}{(Win32InputHelper.LastCollectBudgetHit ? ", 한도 걸림" : "")}, 건너뛰던 묶음: {pruned})");
+            if (HasNameBox(relaxed))
+            {
+                controls = relaxed;
+                lock (_cacheLock)
+                {
+                    _cachedWindowHwnd = winHwnd;
+                    _cachedControls = controls;
+                }
+            }
+            else
+            {
+                // 이름이 비슷한 칸을 적어 둔다(유팜이 칸 이름을 바꿨는지 보려고). 칸 이름만, 내용은 안 적음.
+                var similar = relaxed.Select(c => c.AutomationId).Concat(relaxed.Select(c => c.ParentId))
+                    .Where(id => !string.IsNullOrEmpty(id) && (id.Contains("이름") || id.Contains("성명") || id.Contains("교부") || id.Contains("Name", StringComparison.OrdinalIgnoreCase)))
+                    .Distinct().Take(15);
+                result.ExecutedSteps.Add($"[진단] 비슷한 칸 이름: {string.Join(", ", similar)}");
+                result.ExecutedSteps.Add($"[진단] 고른 창: {window.Current.Name} / {winDiag}");
+            }
+        }
+
+        result.ExecutedSteps.Add($"유팜 컨트롤 준비 완료 ({controls.Count}개, {sw.ElapsedMilliseconds}ms{(cacheHit ? ", 캐시 즉시사용" : "")}{(collectDiag.Length > 0 ? ", " + collectDiag : "")})");
 
         int delay = Math.Max(settings.KeystrokeDelayMs, 50);
 
