@@ -1166,7 +1166,11 @@ public static class Win32InputHelper
     {
         var cands = ListVisibleTopLevelWindows().Where(w => keywords.Any(k =>
                 w.Title.Contains(k, StringComparison.OrdinalIgnoreCase) ||
-                w.ProcessName.Contains(k, StringComparison.OrdinalIgnoreCase))).ToList();
+                w.ProcessName.Contains(k, StringComparison.OrdinalIgnoreCase)))
+            // 밴플러스(VAN Plus, LitePOS) 창 제목에도 '유팜'이 들어 있어(예: "VAN Plus 2.0 (유팜 동기화 사용)") 빼야 한다.
+            .Where(w => !w.ProcessName.Contains("LitePOS", StringComparison.OrdinalIgnoreCase) &&
+                        !w.Title.Contains("VAN Plus", StringComparison.OrdinalIgnoreCase))
+            .ToList();
         var scored = new List<(TopWindowInfo W, long Score, string Note)>();
         foreach (var w in cands)
         {
