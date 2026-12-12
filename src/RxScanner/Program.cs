@@ -904,6 +904,8 @@ app.MapGet("/api/label/draft", (HttpContext ctx, string? id, RxMatchService rxMa
         nameLine = draft?.NameLine ?? string.Empty,
         usageText = draft?.UsageText ?? string.Empty,
         qrUrl = draft?.QrUrl,
+        // 라벨 화면에서 제품 체크를 바꿔 QR을 다시 만들 때 끝에 붙일 약국 번호(통계용, 환자 정보 아님)
+        qrPharmacy = PharmacyTag.Resolve(s),
         products = draft?.Products ?? [],
         settings = s.LabelPrint,
         printers = printer.ListPrinters(),

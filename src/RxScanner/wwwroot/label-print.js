@@ -6,6 +6,7 @@
 
   const QR_BASE = 'HTTPS://PHARMACYINFO.CO.KR/RX/';
   let products = [];
+  let qrPharmacy = ''; // QR 끝 약국 번호(사이트 통계용, 환자 정보 아님)
   let previewTimer = null;
   let previewUrl = null;
 
@@ -18,7 +19,9 @@
       const seq = c.dataset.seq;
       if (seq && !seqs.includes(seq)) seqs.push(seq);
     });
-    return seqs.length ? QR_BASE + seqs.slice(0, 20).join('-') : null;
+    if (!seqs.length) return null;
+    const url = QR_BASE + seqs.slice(0, 20).join('-');
+    return /^[0-9]{1,6}$/.test(qrPharmacy) ? url + '/' + qrPharmacy : url;
   }
 
   function body() {
@@ -130,6 +133,7 @@
       const d = await (await fetch('/api/label/draft' + q, { cache: 'no-store' })).json();
       selectedId = d.id || '';
       products = d.products || [];
+      qrPharmacy = d.qrPharmacy || '';
       $('labelNameLine').value = d.nameLine || '';
       $('labelUsageText').value = d.usageText || '';
       if (!keepLayout) {

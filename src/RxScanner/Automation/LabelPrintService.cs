@@ -112,9 +112,13 @@ public sealed class LabelPrintService
             string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SmartLabelStudio", "user-settings.json");
             if (!File.Exists(path)) return null;
             using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
-            return doc.RootElement.TryGetProperty("SelectedPrinterName", out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String
-                ? v.GetString()
-                : null;
+            // 라벨 프로그램은 이 파일을 camelCase("selectedPrinterName")로 저장한다 → 대소문자 구분 없이 찾음
+            foreach (var p in doc.RootElement.EnumerateObject())
+            {
+                if (string.Equals(p.Name, "SelectedPrinterName", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == System.Text.Json.JsonValueKind.String)
+                    return p.Value.GetString();
+            }
+            return null;
         }
         catch
         {

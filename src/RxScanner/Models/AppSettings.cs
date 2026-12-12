@@ -126,6 +126,12 @@ public sealed class AppSettings
 
     /// <summary>환자 라벨 인쇄 설정(프린터·라벨 크기·글자 크기·QR).</summary>
     public LabelPrintSettings LabelPrint { get; set; } = new();
+
+    /// <summary>
+    /// 환자 라벨 QR 끝에 붙는 약국 번호(사이트 pharmacies.id, 숫자 1~6자리). 사이트 관리자 통계에서 약국별 QR 방문을 세는 데만 쓴다.
+    /// 비우면 라벨 프로그램(SmartLabelStudio)이 로그인할 때 적어 두는 %AppData%\SmartLabelStudio\qr-pharmacy.json을 쓰고, 그것도 없으면 붙이지 않는다.
+    /// </summary>
+    public string QrPharmacyId { get; set; } = string.Empty;
 }
 
 public sealed class ProductUsage
