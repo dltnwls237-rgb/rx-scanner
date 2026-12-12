@@ -1132,7 +1132,9 @@ public sealed class UPharmAutomator : IPharmacyAutomator
         bool Matches()
         {
             string digits = new string(Win32InputHelper.GetCrossProcessText(hwnd).Where(char.IsDigit).ToArray());
-            return digits == $"{date:yyyy}{date:MM}{date:dd}" || digits == $"{date:yyyy}{date.Month}{date.Day}";
+            // 날짜 칸 표시 방식이 달라도(2026-12-12 / 26.12.12 / 2026년 12월 12일) 같은 날짜로 본다
+            return digits == $"{date:yyyy}{date:MM}{date:dd}" || digits == $"{date:yyyy}{date.Month}{date.Day}" ||
+                   digits == $"{date:yy}{date:MM}{date:dd}" || digits == $"{date:yy}{date.Month}{date.Day}";
         }
 
         if (Matches()) { result.ExecutedSteps.Add($"교부일자 {date:yyyy-MM-dd} (유팜과 같음)"); return; }
