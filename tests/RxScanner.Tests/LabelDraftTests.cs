@@ -27,6 +27,20 @@ public class LabelDraftTests
     }
 
     [Fact]
+    public void QR_사이트_주소는_약국이_바꿀_수_있다()
+    {
+        string[] seqs = ["200000001", "200000003"];
+        Assert.Equal("HTTPS://PHARMACYINFO.CO.KR/RX/200000001-200000003", LabelDraftBuilder.BuildQrUrl(seqs, ""));
+        Assert.Equal("https://mypharm.kr/RX/200000001-200000003", LabelDraftBuilder.BuildQrUrl(seqs, "https://mypharm.kr/"));
+        Assert.Equal("https://mypharm.kr/drug?ids=200000001-200000003", LabelDraftBuilder.BuildQrUrl(seqs, "https://mypharm.kr/drug?ids={CODES}"));
+        // 잘못된 주소는 저장을 막고, 이미 들어 있으면 기본 주소를 씀
+        Assert.False(QrSiteAddress.TryNormalize("mypharm.kr", out _, out _));
+        Assert.False(QrSiteAddress.TryNormalize("https://my pharm.kr", out _, out _));
+        Assert.False(QrSiteAddress.TryNormalize("javascript:alert(1)", out _, out _));
+        Assert.Equal("HTTPS://PHARMACYINFO.CO.KR/RX/200000001-200000003", LabelDraftBuilder.BuildQrUrl(seqs, "ftp://x"));
+    }
+
+    [Fact]
     public void 처방전으로_라벨_처음_내용을_만든다()
     {
         var rx = new PrescriptionData { PatientName = "김길동" };
