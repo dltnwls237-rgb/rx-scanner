@@ -193,6 +193,7 @@ public sealed class UPharmAutomator : IPharmacyAutomator
             rx.PatientName = chosenName;
             result.ExecutedSteps.Add("환자 이름은 약사님이 확인 창에 직접 입력");
         }
+        var afterNameDialog = Stopwatch.StartNew();
         Win32InputHelper.FocusWindow(window);
         await Task.Delay(150, ct);
         bool nameConfirmed = true;
@@ -207,7 +208,7 @@ public sealed class UPharmAutomator : IPharmacyAutomator
 
                 if (oc.Success)
                 {
-                    result.ExecutedSteps.Add($"환자 성명 조회 실행 (pnl이름 + Enter, {oc.Method})");
+                    result.ExecutedSteps.Add($"환자 성명 조회 실행 (pnl이름 + Enter, {oc.Method}, 이름 확인 뒤 {afterNameDialog.ElapsedMilliseconds}ms)");
                     bool continueAfterPatient = await HandlePostPatientSearchPopupsAsync(window, rx, delay, result, ct);
                     if (!continueAfterPatient)
                     {

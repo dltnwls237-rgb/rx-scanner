@@ -14,7 +14,9 @@ public static class DoctorConfirmDialog
 {
     public static Task<(string Name, string License)?> AskAsync(string clinicCode, string doctorName, string licenseNo)
     {
-        var tcs = new TaskCompletionSource<(string Name, string License)?>();
+        // 2026-12-12: 창을 닫은 뒤 유팜 입력이 이 창 전용 스레드(STA)에서 이어 돌면 유팜 읽기·입력이 매우 느려진다.
+        // RunContinuationsAsynchronously로 원래 작업 스레드에서 이어 가게 한다.
+        var tcs = new TaskCompletionSource<(string Name, string License)?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
         {
             try { tcs.TrySetResult(Show(clinicCode, doctorName, licenseNo)); }
