@@ -131,13 +131,24 @@ public sealed class BarcodeProductIndex
         while (lead < s.Length && char.IsDigit(s[lead])) lead++;
         string digits = s[..lead];
 
-        if (digits.Length == 13 && s.Length == 13) return digits;
-        if (digits.Length == 14 && s.Length == 14 && digits[0] == '0') return digits[1..];
+        // 2026-12-12: 끝자리 검산 숫자가 틀린 값(리더기가 잘못 읽었거나 중간이 잘린 2D)은 버린다 → '모르는 바코드'로 조용히.
+        if (digits.Length == 13 && s.Length == 13) return IsValidGtin(digits) ? digits : null;
+        if (digits.Length == 14 && s.Length == 14 && digits[0] == '0') return IsValidGtin(digits) ? digits[1..] : null;
         if (digits.Length >= 16 && digits.StartsWith("01", StringComparison.Ordinal))
         {
             string gtin = digits.Substring(2, 14);
-            return gtin[0] == '0' ? gtin[1..] : null;
+            return gtin[0] == '0' && IsValidGtin(gtin) ? gtin[1..] : null;
         }
         return null;
+    }
+
+    /// <summary>GTIN(13·14자리) 끝자리 검산 숫자가 맞는지.</summary>
+    public static bool IsValidGtin(string digits)
+    {
+        if (digits.Length is not (13 or 14) || !digits.All(char.IsDigit)) return false;
+        string p = digits.PadLeft(14, '0');
+        int sum = 0;
+        for (int i = 0; i < 13; i++) sum += (p[i] - '0') * (i % 2 == 0 ? 3 : 1);
+        return (10 - sum % 10) % 10 == p[13] - '0';
     }
 }
