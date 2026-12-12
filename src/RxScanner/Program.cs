@@ -904,11 +904,26 @@ app.MapGet("/api/label/draft", (HttpContext ctx, string? id, RxMatchService rxMa
         nameLine = draft?.NameLine ?? string.Empty,
         usageText = draft?.UsageText ?? string.Empty,
         qrUrl = draft?.QrUrl,
+        qrTemplate = QrSiteAddress.Template(s.QrSiteAddress),
+        qrSiteAddress = s.QrSiteAddress,
         products = draft?.Products ?? [],
         settings = s.LabelPrint,
         printers = printer.ListPrinters(),
         printer = printer.ResolvePrinterName(s.LabelPrint)
     });
+});
+
+// 환자 라벨 QR이 열 사이트 주소(비우면 약꼭꼭). 다른 약국은 자기 사이트를 넣는다.
+app.MapPost("/api/label/qr-site", (HttpContext ctx, QrSiteRequest req, SettingsService settingsSvc) =>
+{
+    var remote = ctx.Connection.RemoteIpAddress;
+    if (remote is not null && !IPAddress.IsLoopback(remote)) return Results.Forbid();
+    if (!QrSiteAddress.TryNormalize(req.Address, out var template, out var error))
+        return Results.BadRequest(new { error });
+    var s = settingsSvc.Get();
+    s.QrSiteAddress = (req.Address ?? string.Empty).Trim();
+    var saved = settingsSvc.Update(s);
+    return Results.Ok(new { qrSiteAddress = saved.QrSiteAddress, qrTemplate = template });
 });
 
 app.MapPost("/api/label/preview", async (HttpContext ctx, LabelRequest req, SettingsService settingsSvc, LabelPrintService printer) =>
@@ -1214,6 +1229,7 @@ public sealed class ScanEventHub
 }
 
 public sealed record ProductUsageRequest(string? Code, string? ProductName, string? Usage);
+public sealed record QrSiteRequest(string? Address);
 
 /// <summary>라벨 미리보기·인쇄 요청. 화면에서 약사가 고친 글과 모양을 그대로 받는다.</summary>
 public sealed record LabelRequest(

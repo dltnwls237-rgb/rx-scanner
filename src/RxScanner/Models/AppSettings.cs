@@ -126,6 +126,8 @@ public sealed class AppSettings
 
     /// <summary>환자 라벨 인쇄 설정(프린터·라벨 크기·글자 크기·QR).</summary>
     public LabelPrintSettings LabelPrint { get; set; } = new();
+    /// <summary>환자 라벨 QR이 열 사이트 주소. 비우면 약꼭꼭. {codes} 자리에 품목기준코드가 들어감(QrSiteAddress).</summary>
+    public string QrSiteAddress { get; set; } = string.Empty;
 }
 
 public sealed class ProductUsage

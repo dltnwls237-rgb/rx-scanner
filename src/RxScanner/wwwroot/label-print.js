@@ -4,7 +4,9 @@
   const card = $('labelCard');
   if (!card) return;
 
-  const QR_BASE = 'HTTPS://PHARMACYINFO.CO.KR/RX/';
+  // QR이 열 사이트 주소 틀. {codes} 자리에 품목기준코드. 설정에서 바꿀 수 있음(비우면 약꼭꼭).
+  const QR_DEFAULT = 'HTTPS://PHARMACYINFO.CO.KR/RX/{codes}';
+  let qrTemplate = QR_DEFAULT;
   let products = [];
   let previewTimer = null;
   let previewUrl = null;
@@ -18,7 +20,7 @@
       const seq = c.dataset.seq;
       if (seq && !seqs.includes(seq)) seqs.push(seq);
     });
-    return seqs.length ? QR_BASE + seqs.slice(0, 20).join('-') : null;
+    return seqs.length ? qrTemplate.replace('{codes}', seqs.slice(0, 20).join('-')) : null;
   }
 
   function body() {
@@ -130,6 +132,8 @@
       const d = await (await fetch('/api/label/draft' + q, { cache: 'no-store' })).json();
       selectedId = d.id || '';
       products = d.products || [];
+      qrTemplate = d.qrTemplate || QR_DEFAULT;
+      if (!keepLayout) $('labelQrSite').value = d.qrSiteAddress || '';
       $('labelNameLine').value = d.nameLine || '';
       $('labelUsageText').value = d.usageText || '';
       if (!keepLayout) {
@@ -240,6 +244,25 @@
   });
   setInterval(loadRecent, 20000); // 30분이 지난 이름은 화면에서도 사라진다
   $('labelPrintBtn').addEventListener('click', print);
+
+  async function saveQrSite() {
+    const out = $('labelQrSiteResult');
+    try {
+      const r = await fetch('/api/label/qr-site', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ address: $('labelQrSite').value })
+      });
+      const d = await r.json();
+      if (!r.ok) { out.textContent = d.error || '저장하지 못했습니다.'; return; }
+      qrTemplate = d.qrTemplate || QR_DEFAULT;
+      $('labelQrSite').value = d.qrSiteAddress || '';
+      out.textContent = d.qrSiteAddress ? '저장했습니다. QR 예: ' + qrTemplate.replace('{codes}', '품목번호') : '약꼭꼭(pharmacyinfo.co.kr)으로 돌렸습니다.';
+      updateQrNote();
+      schedulePreview();
+    } catch { out.textContent = '저장하지 못했습니다.'; }
+  }
+  $('labelQrSiteSaveBtn').addEventListener('click', saveQrSite);
+  $('labelQrSite').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveQrSite(); } });
   ['labelNameLine', 'labelUsageText', 'labelIncludeQr', 'labelWidth', 'labelHeight', 'labelMargin', 'labelNameFont', 'labelUsageFont', 'labelQrSize']
     .forEach((id) => { $(id).addEventListener('input', schedulePreview); $(id).addEventListener('change', schedulePreview); });
 

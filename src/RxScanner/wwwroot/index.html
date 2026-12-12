@@ -207,9 +207,18 @@
             </div>
             <label class="check-row">
               <input id="labelIncludeQr" type="checkbox" />
-              <span>QR 넣기 (휴대폰으로 찍으면 약꼭꼭의 제품 설명서로 이동)</span>
+              <span>QR 넣기 (휴대폰으로 찍으면 제품 설명서로 이동)</span>
             </label>
             <div id="labelQrNote" class="muted" style="font-size:0.85rem;"></div>
+            <details style="margin-top:6px;font-size:0.9rem;">
+              <summary>QR이 열 사이트 주소 (비우면 약꼭꼭)</summary>
+              <div style="display:flex;gap:6px;margin-top:6px;">
+                <input id="labelQrSite" type="text" placeholder="https://pharmacyinfo.co.kr" style="flex:1;padding:8px;border:1px solid #cbd5e1;border-radius:8px;" />
+                <button id="labelQrSiteSaveBtn" type="button" class="btn-outline btn-sm">저장</button>
+              </div>
+              <div class="muted" style="font-size:0.85rem;margin-top:4px;">우리 약국 사이트로 보내려면 주소를 넣으세요. 주소 끝에 /RX/품목번호가 붙고, 주소 안에 {codes}를 넣으면 그 자리에 품목번호가 들어갑니다. QR에는 품목번호만 들어가고 환자 정보는 들어가지 않습니다.</div>
+              <div id="labelQrSiteResult" class="muted" style="font-size:0.85rem;margin-top:4px;"></div>
+            </details>
           </div>
 
           <div style="flex:1 1 260px;min-width:240px;">
@@ -482,6 +491,6 @@
 
   <script src="/app.js?v=13"></script>
   <script src="/barcode-check.js?v=1"></script>
-  <script src="/label-print.js?v=2"></script>
+  <script src="/label-print.js?v=3"></script>
 </body>
 </html>
